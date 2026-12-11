@@ -1,0 +1,6 @@
+@ASPAPI_HostAddress = http://localhost:5220
+
+GET {{ASPAPI_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

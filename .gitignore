@@ -1,10 +1,27 @@
-.vs/
-bin/
-obj/
-TestResults/
-packages/
-*.user
-*.suo
-.env
-.env.*
-secrets.json
+﻿# Ignore everything directly inside repos by default
+/*
+
+# Keep this .gitignore
+!/.gitignore
+
+# Include the five CRM projects
+!/ASPAPI/
+!/CRMCoffeeShop.Domain/
+!/CRMCoffeeShop.Infrastructure/
+!/ManagerUI/
+!/CRMCoffeeShop/
+
+# Ignore generated files and folders
+**/.vs/
+**/bin/
+**/obj/
+**/TestResults/
+**/packages/
+**/node_modules/
+
+# Ignore common local and sensitive files
+**/*.user
+**/*.suo
+**/.env
+**/.env.*
+**/secrets.json
