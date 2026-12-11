@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="../ASPAPI/CRMCoffeeShop.api.csproj" />
+  <Project Path="../CRMCoffeeShop.Domain/CRMCoffeeShop.domain.csproj" />
+  <Project Path="../CRMCoffeeShop.Infrastructure/CRMCoffeeShop.infrastructure.csproj" />
+  <Project Path="../ManagerUI/ManagerUI.csproj" Id="f0eacf52-bb9b-4e33-9a17-cabe5d866a8c" />
+  <Project Path="CRMCoffeeShop.csproj" Id="518785e7-4454-45ec-b1f1-7a1f93efa99d" />
+</Solution>
