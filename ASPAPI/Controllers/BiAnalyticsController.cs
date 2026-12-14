@@ -1,12 +1,15 @@
 ﻿using System;
 using System.Threading.Tasks;
 using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Security;
 using CRMCoffeeShop.api.Services;
+using CRMCoffeeShop.domain.entities;
 using Microsoft.AspNetCore.Mvc;
 
 namespace CRMCoffeeShop.api.Controllers
 {
     [ApiController]
+    [RequireFeature(SubscriptionFeatureKeys.BiAnalytics)]
     public class BiAnalyticsController : ControllerBase
     {
         private readonly IBiAnalyticsService _biService;

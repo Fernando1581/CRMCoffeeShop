@@ -1,4 +1,5 @@
-﻿using CRMCoffeeShop.domain.entities;
+﻿using System;
+using CRMCoffeeShop.domain.entities;
 using Microsoft.EntityFrameworkCore;
 
 namespace CRMCoffeeShop.infrastructure.data
@@ -7,177 +8,140 @@ namespace CRMCoffeeShop.infrastructure.data
     {
         public TenantCrmDbContext(DbContextOptions<TenantCrmDbContext> options) : base(options) { }
 
-        public DbSet<Product> Products => Set<Product>();
+        // --- Core CRM ---
         public DbSet<Customer> Customers => Set<Customer>();
+        public DbSet<CustomerSupport> CustomerSupports => Set<CustomerSupport>();
+        public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+
+        // --- Catalog & Sales ---
+        public DbSet<Product> Products => Set<Product>();
+        public DbSet<Promotion> Promotions => Set<Promotion>();
         public DbSet<Purchase> Purchases => Set<Purchase>();
         public DbSet<PurchaseItem> PurchaseItems => Set<PurchaseItem>();
         public DbSet<Payment> Payments => Set<Payment>();
-        public DbSet<CustomerSupport> CustomerSupports => Set<CustomerSupport>();
-        public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
-        public DbSet<Promotion> Promotions => Set<Promotion>();
-        public DbSet<PromotionAssignment> PromotionAssignments => Set<PromotionAssignment>();
+
+        // --- Facilities ---
+        public DbSet<FunctionRoom> FunctionRooms => Set<FunctionRoom>();
+
+        // --- Analytics ---
+        public DbSet<BiActionRecord> BiActionRecords => Set<BiActionRecord>();
+
+        // --- Retention & Loyalty ---
         public DbSet<LoyaltyReward> LoyaltyRewards => Set<LoyaltyReward>();
         public DbSet<RewardRedemption> RewardRedemptions => Set<RewardRedemption>();
-        public DbSet<BiActionRecord> BiActionRecords => Set<BiActionRecord>();
-        public DbSet<FunctionRoom> FunctionRooms => Set<FunctionRoom>();
+        public DbSet<PromotionAssignment> PromotionAssignments => Set<PromotionAssignment>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
 
-            modelBuilder.Entity<Customer>(entity =>
+            // 1) SyncId default
+            foreach (var entityType in modelBuilder.Model.GetEntityTypes())
             {
-                entity.HasKey(x => x.CustomerId);
-                entity.HasIndex(x => x.SyncId).IsUnique();
-                entity.Property(x => x.ArchiveReason).HasMaxLength(500);
+                var syncIdProp = entityType.FindProperty("SyncId");
+                if (syncIdProp is not null && syncIdProp.ClrType == typeof(Guid))
+                {
+                    syncIdProp.SetDefaultValueSql("NEWID()");
+                }
+            }
+
+            // 2) Customer
+            modelBuilder.Entity<Customer>(e =>
+            {
+                e.HasKey(x => x.CustomerId);
+                e.HasIndex(x => x.SyncId).IsUnique();
+                e.HasIndex(x => x.EmailAddress);
             });
 
-            modelBuilder.Entity<Product>(entity =>
+            // 3) CustomerSupport
+            modelBuilder.Entity<CustomerSupport>(e =>
             {
-                entity.HasKey(x => x.ProductId);
-                entity.HasIndex(x => x.SyncId).IsUnique();
-                entity.Property(x => x.ProductCode).HasMaxLength(50).IsRequired();
-                entity.Property(x => x.ProductName).HasMaxLength(200).IsRequired();
-                entity.Property(x => x.UnitPrice).HasPrecision(18, 2);
-                entity.Property(x => x.ArchiveReason).HasMaxLength(500);
-                entity.HasIndex(x => x.ProductCode).IsUnique();
+                e.HasKey(x => x.CustomerSupportId);
+                e.HasIndex(x => x.SyncId).IsUnique();
             });
 
-            modelBuilder.Entity<Purchase>(entity =>
+            // 4) AuditLog
+            modelBuilder.Entity<AuditLog>(e =>
             {
-                entity.HasKey(x => x.PurchaseId);
-                entity.HasIndex(x => x.SyncId).IsUnique();
-                entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
-                entity.Property(x => x.ArchiveReason).HasMaxLength(500);
-                entity.HasOne(x => x.Customer)
-                      .WithMany(x => x.Purchases)
-                      .HasForeignKey(x => x.CustomerId)
-                      .OnDelete(DeleteBehavior.Restrict);
+                e.HasKey(x => x.AuditLogId);
+                e.HasIndex(x => x.SyncId).IsUnique();
+                e.HasIndex(x => x.PerformedAt);
+                e.Property(x => x.Action).IsRequired().HasMaxLength(30);
+                e.Property(x => x.EntityType).IsRequired().HasMaxLength(50);
+                e.Property(x => x.EntityName).IsRequired().HasMaxLength(200);
+                e.Property(x => x.PerformedBy).IsRequired().HasMaxLength(100);
+                e.Property(x => x.Reason).IsRequired().HasMaxLength(500);
+                e.Property(x => x.ActorRole).IsRequired();
+                e.Property(x => x.TenantCode).IsRequired();
             });
 
-            modelBuilder.Entity<PurchaseItem>(entity =>
+            // 5) Product
+            modelBuilder.Entity<Product>(e =>
             {
-                entity.HasKey(x => x.PurchaseItemId);
-                entity.HasIndex(x => x.SyncId).IsUnique();
-                entity.Property(x => x.UnitPrice).HasPrecision(18, 2);
-                entity.Property(x => x.SubTotal).HasPrecision(18, 2);
-                entity.HasOne(x => x.Purchase)
-                      .WithMany(x => x.PurchaseItems)
-                      .HasForeignKey(x => x.PurchaseId)
-                      .OnDelete(DeleteBehavior.Cascade);
-                entity.HasOne(x => x.Product)
-                      .WithMany()
-                      .HasForeignKey(x => x.ProductId)
-                      .OnDelete(DeleteBehavior.Restrict);
+                e.HasKey(x => x.ProductId);
+                e.HasIndex(x => x.SyncId).IsUnique();
+                e.HasIndex(x => x.ProductCode).IsUnique().HasFilter("[IsArchived] = 0");
+                e.Property(x => x.ProductCode).IsRequired().HasMaxLength(50);
+                e.Property(x => x.ProductName).IsRequired().HasMaxLength(200);
+                e.Property(x => x.UnitPrice).HasPrecision(18, 2);
             });
 
-            modelBuilder.Entity<Payment>(entity =>
+            // 6) Promotion
+            modelBuilder.Entity<Promotion>(e =>
             {
-                entity.HasKey(x => x.PaymentId);
-                entity.HasIndex(x => x.SyncId).IsUnique();
-                entity.HasIndex(x => x.TransactionId).IsUnique();
-                entity.Property(x => x.TransactionId).HasMaxLength(60).IsRequired();
-                entity.Property(x => x.AmountPaid).HasPrecision(18, 2);
-                entity.Property(x => x.PaymentMethod).HasMaxLength(50).IsRequired();
-                entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
-                entity.Property(x => x.Notes).HasMaxLength(500);
-                entity.Property(x => x.RecordedBy).HasMaxLength(100).IsRequired();
-                entity.Property(x => x.LastModifiedBy).HasMaxLength(100);
-                entity.Property(x => x.LastActionReason).HasMaxLength(500);
-
-                entity.HasOne(x => x.Purchase)
-                      .WithMany(x => x.Payments)
-                      .HasForeignKey(x => x.PurchaseId)
-                      .OnDelete(DeleteBehavior.Restrict);
-
-                entity.HasOne(x => x.Customer)
-                      .WithMany(x => x.Payments)
-                      .HasForeignKey(x => x.CustomerId)
-                      .OnDelete(DeleteBehavior.Restrict);
+                e.HasKey(x => x.PromotionId);
+                e.HasIndex(x => x.SyncId).IsUnique();
+                e.Property(x => x.DiscountPercent).HasPrecision(18, 2);
             });
 
-            modelBuilder.Entity<CustomerSupport>(entity =>
+            // 7) Purchase
+            modelBuilder.Entity<Purchase>(e =>
             {
-                entity.HasKey(x => x.CustomerSupportId);
-                entity.HasIndex(x => x.SyncId).IsUnique();
-                entity.Property(x => x.ArchiveReason).HasMaxLength(500);
+                e.HasKey(x => x.PurchaseId);
+                e.HasIndex(x => x.SyncId).IsUnique();
+                e.HasIndex(x => x.CustomerId);
+                e.Property(x => x.TotalAmount).HasPrecision(18, 2);
+                e.HasOne(x => x.Customer).WithMany(c => c.Purchases).HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
             });
 
-            modelBuilder.Entity<AuditLog>(entity =>
+            // 8) PurchaseItem
+            modelBuilder.Entity<PurchaseItem>(e =>
             {
-                entity.HasKey(x => x.AuditLogId);
-                entity.HasIndex(x => x.SyncId).IsUnique();
-                entity.Property(x => x.EntityType).HasMaxLength(50).IsRequired();
-                entity.Property(x => x.EntityName).HasMaxLength(200).IsRequired();
-                entity.Property(x => x.Action).HasMaxLength(30).IsRequired();
-                entity.Property(x => x.Reason).HasMaxLength(500).IsRequired();
-                entity.Property(x => x.PerformedBy).HasMaxLength(100).IsRequired();
-                entity.HasIndex(x => x.PerformedAt);
+                e.HasKey(x => x.PurchaseItemId);
+                e.HasIndex(x => x.SyncId).IsUnique();
+                e.HasIndex(x => x.PurchaseId);
+                e.HasIndex(x => x.ProductId);
+                e.Property(x => x.UnitPrice).HasPrecision(18, 2);
+                e.Property(x => x.SubTotal).HasPrecision(18, 2);
+                e.HasOne(x => x.Purchase).WithMany(p => p.PurchaseItems).HasForeignKey(x => x.PurchaseId).OnDelete(DeleteBehavior.Cascade);
+                e.HasOne(x => x.Product).WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
             });
 
-            modelBuilder.Entity<Promotion>(entity =>
+            // 9) Payment
+            modelBuilder.Entity<Payment>(e =>
             {
-                entity.HasKey(x => x.PromotionId);
-                entity.HasIndex(x => x.SyncId).IsUnique();
-                entity.Property(x => x.PromoName).HasMaxLength(200).IsRequired();
-                entity.Property(x => x.Description).HasMaxLength(500);
-                entity.Property(x => x.DiscountDisplay).HasMaxLength(100);
-                entity.Property(x => x.DiscountPercent).HasPrecision(18, 2);
-                entity.Property(x => x.TargetSegment).HasMaxLength(50);
+                e.HasKey(x => x.PaymentId);
+                e.HasIndex(x => x.SyncId).IsUnique();
+                e.HasIndex(x => x.TransactionId).IsUnique();
+                e.HasIndex(x => x.CustomerId);
+                e.HasIndex(x => x.PurchaseId);
+                e.Property(x => x.TransactionId).IsRequired().HasMaxLength(60);
+                e.Property(x => x.AmountPaid).HasPrecision(18, 2);
+                e.Property(x => x.PaymentMethod).IsRequired().HasMaxLength(50);
+                e.Property(x => x.Status).IsRequired().HasMaxLength(30);
+                e.Property(x => x.Notes).HasMaxLength(500);
+                e.Property(x => x.RecordedBy).IsRequired().HasMaxLength(100);
+                e.Property(x => x.LastModifiedBy).HasMaxLength(100);
+                e.Property(x => x.LastActionReason).HasMaxLength(500);
+                e.HasOne(x => x.Customer).WithMany(c => c.Payments).HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne(x => x.Purchase).WithMany(p => p.Payments).HasForeignKey(x => x.PurchaseId).OnDelete(DeleteBehavior.Restrict);
             });
 
-            modelBuilder.Entity<PromotionAssignment>(entity =>
+            // 10) FunctionRoom
+            modelBuilder.Entity<FunctionRoom>(e =>
             {
-                entity.HasKey(x => x.PromotionAssignmentId);
-                entity.HasIndex(x => x.SyncId).IsUnique();
-                entity.HasIndex(x => new { x.PromotionId, x.CustomerId }).IsUnique();
-                entity.HasOne(x => x.Promotion)
-                      .WithMany(x => x.Assignments)
-                      .HasForeignKey(x => x.PromotionId)
-                      .OnDelete(DeleteBehavior.Cascade);
-                entity.HasOne(x => x.Customer)
-                      .WithMany()
-                      .HasForeignKey(x => x.CustomerId)
-                      .OnDelete(DeleteBehavior.Restrict);
-            });
-
-            modelBuilder.Entity<LoyaltyReward>(entity =>
-            {
-                entity.HasKey(x => x.LoyaltyRewardId);
-                entity.HasIndex(x => x.SyncId).IsUnique();
-                entity.Property(x => x.RewardName).HasMaxLength(200).IsRequired();
-                entity.Property(x => x.Description).HasMaxLength(500);
-                entity.Property(x => x.RewardValueDisplay).HasMaxLength(100);
-            });
-
-            modelBuilder.Entity<RewardRedemption>(entity =>
-            {
-                entity.HasKey(x => x.RewardRedemptionId);
-                entity.HasIndex(x => x.SyncId).IsUnique();
-                entity.Property(x => x.RewardName).HasMaxLength(200).IsRequired();
-                entity.Property(x => x.RedeemedBy).HasMaxLength(100);
-                entity.HasOne(x => x.Customer)
-                      .WithMany()
-                      .HasForeignKey(x => x.CustomerId)
-                      .OnDelete(DeleteBehavior.Restrict);
-                entity.HasOne(x => x.LoyaltyReward)
-                      .WithMany()
-                      .HasForeignKey(x => x.LoyaltyRewardId)
-                      .OnDelete(DeleteBehavior.Restrict);
-            });
-
-            modelBuilder.Entity<BiActionRecord>(entity =>
-            {
-                entity.HasKey(x => x.BiActionRecordId);
-                entity.HasIndex(x => x.ActionKey).IsUnique();
-                entity.Property(x => x.ActionKey).HasMaxLength(100).IsRequired();
-                entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
-            });
-
-            modelBuilder.Entity<FunctionRoom>(entity =>
-            {
-                entity.HasKey(x => x.FunctionRoomId);
-                entity.HasIndex(x => x.SyncId).IsUnique();
+                e.HasKey(x => x.FunctionRoomId);
+                e.HasIndex(x => x.SyncId).IsUnique();
             });
         }
     }

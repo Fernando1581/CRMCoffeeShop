@@ -161,7 +161,8 @@ public class SegmentPromotionDto
     public string TargetSegment { get; set; } = "All";
     public DateTime StartDate { get; set; }
     public DateTime EndDate { get; set; }
-    public string ComputedStatus { get; set; } = "Active"; // Active, Scheduled, Expired
+    public bool IsActive { get; set; } = true;
+    public string ComputedStatus { get; set; } = "Active"; // Active, Scheduled, Inactive, Expired
     public int TargetedCustomerCount { get; set; }
     public int ConvertedPurchaseCount { get; set; }
     public decimal ConversionRatePercent { get; set; }
@@ -178,6 +179,110 @@ public class PromotionParticipantDto
     public DateTime? ResultingPurchaseDate { get; set; }
 }
 
+public class RetentionCustomerDto
+{
+    public int CustomerId { get; set; }
+    public string FullName { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+    public int LoyaltyPoints { get; set; }
+    public int VisitCount { get; set; }
+    public decimal TotalSpent { get; set; }
+    public int MonthlyCoffeeCount { get; set; }
+    public string QualifyingMonthLabel { get; set; } = string.Empty;
+    public DateTime? LastPurchaseDate { get; set; }
+    public int DaysSinceLastPurchase { get; set; }
+    public bool IsLoyalVip { get; set; }
+    public bool IsInactive { get; set; }
+    public string SegmentTag { get; set; } = "Regular";
+    public int RewardsReceivedCount { get; set; }
+}
+
+public class RetentionCatalogItemDto
+{
+    public string SourceType { get; set; } = "Promotion"; // Promotion | LoyaltyReward
+    public int ItemId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string OfferDisplay { get; set; } = string.Empty;
+    public string TargetSegment { get; set; } = "All";
+    public int PointsRequired { get; set; }
+    public decimal DiscountPercent { get; set; }
+    public DateTime? StartDate { get; set; }
+    public DateTime? EndDate { get; set; }
+    public bool IsActive { get; set; }
+    public string ComputedStatus { get; set; } = "Active"; // Active, Inactive, Scheduled, Expired
+    public bool IsUsable { get; set; }
+    public int IssuedCount { get; set; }
+    public int ConvertedCount { get; set; }
+    public decimal ConversionRatePercent { get; set; }
+}
+
+public class IssueRewardRequest
+{
+    [MinLength(1, ErrorMessage = "At least one customer must be selected.")]
+    public List<int> CustomerIds { get; set; } = new();
+
+    [Required]
+    public string SourceType { get; set; } = "Promotion"; // Promotion | LoyaltyReward
+
+    [Range(1, int.MaxValue, ErrorMessage = "Please select an active reward or promotion.")]
+    public int ItemId { get; set; }
+
+    [Required(ErrorMessage = "Reason is required before sending a reward.")]
+    [MaxLength(500)]
+    public string Reason { get; set; } = string.Empty;
+}
+
+public class RewardAuditRecordDto
+{
+    public int AuditLogId { get; set; }
+    public int CustomerId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public int RewardId { get; set; }
+    public string RewardType { get; set; } = string.Empty; // Promotion | Loyalty Reward
+    public string RewardName { get; set; } = string.Empty;
+    public string RewardDisplay { get; set; } = string.Empty;
+    public string Reason { get; set; } = string.Empty;
+    public DateTime IssuedAt { get; set; }
+    public string IssuedBy { get; set; } = string.Empty;
+    public string ActorRole { get; set; } = string.Empty;
+    public string Status { get; set; } = "Issued";
+}
+
+public class IssueRewardResultDto
+{
+    public int IssuedCount { get; set; }
+    public string RewardName { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    public List<RewardAuditRecordDto> Records { get; set; } = new();
+}
+
+// ---------- Reports DTOs ----------
+public class ReportKpiDto
+{
+    public string Title { get; set; } = string.Empty;
+    public string Value { get; set; } = string.Empty;
+}
+
+public class ReportFilterOptionsDto
+{
+    public List<string> Customers { get; set; } = new();
+    public List<string> RewardsAndPromotions { get; set; } = new();
+    public List<string> IssuedByUsers { get; set; } = new();
+    public List<string> ActivityTypes { get; set; } = new();
+    public List<string> Statuses { get; set; } = new();
+}
+
+public class ReportDetailDto
+{
+    public string Title { get; set; } = string.Empty;
+    public string Subtitle { get; set; } = string.Empty;
+    public Dictionary<string, string> SummaryFields { get; set; } = new();
+    public string DetailTableTitle { get; set; } = string.Empty;
+    public List<string> Columns { get; set; } = new();
+    public List<Dictionary<string, string>> Rows { get; set; } = new();
+}
+
 public class GeneratedReportDto
 {
     public string ReportType { get; set; } = string.Empty;
@@ -185,6 +290,9 @@ public class GeneratedReportDto
     public DateTime FromDate { get; set; }
     public DateTime ToDate { get; set; }
     public string SummaryText { get; set; } = string.Empty;
+    public string HeadlineSummary { get; set; } = string.Empty;
+    public List<ReportKpiDto> Kpis { get; set; } = new();
     public List<string> Columns { get; set; } = new();
     public List<Dictionary<string, string>> Rows { get; set; } = new();
+    public List<string> RowKeys { get; set; } = new();
 }

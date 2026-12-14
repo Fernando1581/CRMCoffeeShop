@@ -26,15 +26,57 @@ namespace CRMCoffeeShop.api.Services
               .Include(p => p.Purchase)
               .ThenInclude(pur => pur!.PurchaseItems);
 
+        private static bool IsAllMethodsFilter(string? paymentMethod)
+        {
+            if (string.IsNullOrWhiteSpace(paymentMethod)) return true;
+            var trimmed = paymentMethod.Trim();
+            return trimmed.Equals("All", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("All Methods", StringComparison.OrdinalIgnoreCase)
+                || trimmed.StartsWith("All ", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private async Task EnsurePaymentsBackfilledAsync(TenantCrmDbContext db)
+        {
+            var missingPurchases = await db.Purchases
+                .Where(pur => !db.Payments.Any(pay => pay.PurchaseId == pur.PurchaseId))
+                .ToListAsync();
+
+            if (missingPurchases.Count == 0)
+                return;
+
+            string tenantPrefix = TenantContextProvider.NormalizeTenant(tenantProvider.CurrentTenant).ToUpperInvariant();
+            var now = DateTime.UtcNow;
+
+            foreach (var pur in missingPurchases)
+            {
+                db.Payments.Add(new Payment
+                {
+                    TransactionId = $"TXN-{tenantPrefix}-{pur.PurchaseDate:yyyyMMdd}-{pur.PurchaseId:D4}",
+                    PurchaseId = pur.PurchaseId,
+                    CustomerId = pur.CustomerId,
+                    AmountPaid = pur.TotalAmount,
+                    PaymentMethod = string.IsNullOrWhiteSpace(pur.PaymentMethod) ? "Cash" : pur.PaymentMethod.Trim(),
+                    PaymentDate = pur.PurchaseDate,
+                    Status = pur.IsArchived ? "Voided" : "Completed",
+                    RecordedBy = "System",
+                    UpdatedAt = now,
+                    IsSynced = false
+                });
+            }
+
+            await db.SaveChangesAsync();
+        }
+
         public async Task<List<PaymentDto>> GetAllAsync(string? search = null, string? paymentMethod = null, DateTime? fromDate = null, DateTime? toDate = null)
         {
             using var db = tenantProvider.CreateActiveDbContext();
+            await EnsurePaymentsBackfilledAsync(db);
+
             var query = BaseQuery(db).AsNoTracking();
 
-            if (!string.IsNullOrWhiteSpace(paymentMethod) &&
-                !paymentMethod.Equals("All", StringComparison.OrdinalIgnoreCase))
+            if (!IsAllMethodsFilter(paymentMethod))
             {
-                var method = paymentMethod.Trim();
+                var method = paymentMethod!.Trim();
                 query = query.Where(p => p.PaymentMethod == method);
             }
 
@@ -73,6 +115,7 @@ namespace CRMCoffeeShop.api.Services
         public async Task<PaymentDto?> GetByIdAsync(int id)
         {
             using var db = tenantProvider.CreateActiveDbContext();
+            await EnsurePaymentsBackfilledAsync(db);
             var payment = await BaseQuery(db).AsNoTracking().FirstOrDefaultAsync(p => p.PaymentId == id);
             return payment is null ? null : ToDto(payment);
         }
@@ -80,6 +123,8 @@ namespace CRMCoffeeShop.api.Services
         public async Task<CustomerPaymentHistoryDto?> GetCustomerHistoryAsync(int customerId)
         {
             using var db = tenantProvider.CreateActiveDbContext();
+            await EnsurePaymentsBackfilledAsync(db);
+
             var customer = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.CustomerId == customerId);
             if (customer is null) return null;
 

@@ -6,9 +6,9 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using ManagerUI.Services;
 
-namespace ManagerUI.UI
+namespace ManagerUI.UI.Shared
 {
-    public class PaymentsViewControl : UserControl
+    public class PaymentsView : UserControl
     {
         private readonly ApiService _apiService;
         private readonly DataGridView _gridPayments;
@@ -20,7 +20,7 @@ namespace ManagerUI.UI
         private readonly Label _lblSummary;
         private List<PaymentDto> _currentPayments = new();
 
-        public PaymentsViewControl(ApiService apiService)
+        public PaymentsView(ApiService apiService)
         {
             _apiService = apiService;
             Dock = DockStyle.Fill;

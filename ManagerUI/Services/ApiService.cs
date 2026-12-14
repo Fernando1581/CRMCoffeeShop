@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -91,7 +90,7 @@ namespace ManagerUI.Services
     {
         private readonly HttpClient _http;
         private readonly string _token;
-        private static readonly JsonSerializerOptions JsonOptions = new()
+        internal static readonly JsonSerializerOptions JsonOptions = new()
         {
             PropertyNameCaseInsensitive = true
         };
@@ -101,11 +100,6 @@ namespace ManagerUI.Services
         public string TenantCode { get; }
         public string Username { get; }
         public string Role { get; }
-
-        public ApiService() : this("TenantA", "System", "Manager") { }
-
-        public ApiService(ApiService source)
-            : this(source._token, source.TenantCode, source.Username, source.Role) { }
 
         public ApiService(string tenantCode, string username = "User", string role = "Staff")
             : this(string.Empty, tenantCode, username, role) { }
@@ -131,12 +125,6 @@ namespace ManagerUI.Services
                 _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _token);
         }
 
-        public static async Task<LoginSessionDto?> LoginAsync(string username, string password)
-        {
-            var (session, _) = await LoginWithDiagnosticsAsync(username, password);
-            return session;
-        }
-
         public static async Task<(LoginSessionDto? Session, string? Error)> LoginWithDiagnosticsAsync(string username, string password)
         {
             try
@@ -151,8 +139,7 @@ namespace ManagerUI.Services
                     Timeout = TimeSpan.FromSeconds(8)
                 };
 
-                var payload = new { Username = username, Password = password };
-                var response = await client.PostAsJsonAsync("auth/login", payload);
+                var response = await client.PostAsJsonAsync("auth/login", new { Username = username, Password = password });
                 if (!response.IsSuccessStatusCode)
                     return (null, await ExtractErrorMessageAsync(response));
 
@@ -169,87 +156,26 @@ namespace ManagerUI.Services
         public async Task<List<Customer>> GetCustomersAsync(bool archived = false) =>
             await GetSafeListAsync<Customer>($"manager/customers?archived={archived}");
 
-        public async Task<(bool Success, string? Error)> AddCustomerWithDetailsAsync(Customer customer)
-        {
-            try
+        public async Task<(bool Success, string? Error)> AddCustomerWithDetailsAsync(Customer customer) =>
+            await SendJsonWithDetailsAsync(() => _http.PostAsJsonAsync("staff/customers", new
             {
-                var payload = new
-                {
-                    customer.FirstName,
-                    customer.MiddleName,
-                    customer.LastName,
-                    customer.EmailAddress
-                };
-                var response = await _http.PostAsJsonAsync("staff/customers", payload);
-                if (response.IsSuccessStatusCode) return (true, null);
-                return (false, await ExtractErrorMessageAsync(response));
-            }
-            catch (Exception ex)
-            {
-                return (false, ex.InnerException?.Message ?? ex.Message);
-            }
-        }
+                customer.FirstName,
+                customer.MiddleName,
+                customer.LastName,
+                customer.EmailAddress
+            }));
 
-        public async Task<bool> AddCustomerAsync(Customer customer) =>
-            (await AddCustomerWithDetailsAsync(customer)).Success;
-
-        public async Task<(bool Success, string? Error)> UpdateCustomerWithDetailsAsync(Customer customer)
-        {
-            try
+        public async Task<(bool Success, string? Error)> UpdateCustomerWithDetailsAsync(Customer customer) =>
+            await SendJsonWithDetailsAsync(() => _http.PutAsJsonAsync($"manager/customers/{customer.CustomerId}", new
             {
-                var payload = new
-                {
-                    customer.FirstName,
-                    customer.MiddleName,
-                    customer.LastName,
-                    customer.EmailAddress
-                };
-                var response = await _http.PutAsJsonAsync($"manager/customers/{customer.CustomerId}", payload);
-                if (response.IsSuccessStatusCode) return (true, null);
-                return (false, await ExtractErrorMessageAsync(response));
-            }
-            catch (Exception ex)
-            {
-                return (false, ex.InnerException?.Message ?? ex.Message);
-            }
-        }
+                customer.FirstName,
+                customer.MiddleName,
+                customer.LastName,
+                customer.EmailAddress
+            }));
 
-        public async Task<bool> UpdateCustomerAsync(Customer customer) =>
-            (await UpdateCustomerWithDetailsAsync(customer)).Success;
-
-        public async Task<(bool Success, string? Error)> ArchiveCustomerWithDetailsAsync(int id, string reason)
-        {
-            try
-            {
-                var response = await _http.PostAsJsonAsync($"manager/customers/{id}/archive", new { Reason = reason });
-                if (response.IsSuccessStatusCode) return (true, null);
-                return (false, await ExtractErrorMessageAsync(response));
-            }
-            catch (Exception ex)
-            {
-                return (false, ex.InnerException?.Message ?? ex.Message);
-            }
-        }
-
-        public async Task<bool> ArchiveCustomerAsync(int id, string reason) =>
-            (await ArchiveCustomerWithDetailsAsync(id, reason)).Success;
-
-        public async Task<bool> RestoreCustomerAsync(int id, string reason) =>
-            (await _http.PostAsJsonAsync($"manager/customers/{id}/restore", new { Reason = reason })).IsSuccessStatusCode;
-
-        public async Task<(bool Success, string? Error)> DeleteCustomerWithDetailsAsync(int id)
-        {
-            try
-            {
-                var response = await _http.DeleteAsync($"staff/customers/{id}");
-                if (response.IsSuccessStatusCode) return (true, null);
-                return (false, await ExtractErrorMessageAsync(response));
-            }
-            catch (Exception ex)
-            {
-                return (false, ex.InnerException?.Message ?? ex.Message);
-            }
-        }
+        public async Task<(bool Success, string? Error)> ArchiveCustomerWithDetailsAsync(int id, string reason) =>
+            await SendJsonWithDetailsAsync(() => _http.PostAsJsonAsync($"manager/customers/{id}/archive", new { Reason = reason }));
 
         // --- PRODUCTS ---
         public async Task<List<Product>> GetProductsAsync(bool archived = false) =>
@@ -257,67 +183,38 @@ namespace ManagerUI.Services
 
         public async Task<(bool Success, string? Error)> AddProductWithDetailsAsync(Product product)
         {
-            try
-            {
-                var code = string.IsNullOrWhiteSpace(product.ProductCode)
-                    ? $"{TenantCode}-PRD-{DateTime.UtcNow:HHmmssfff}"
-                    : product.ProductCode.Trim();
+            var code = string.IsNullOrWhiteSpace(product.ProductCode)
+                ? $"{TenantCode}-PRD-{DateTime.UtcNow:HHmmssfff}"
+                : product.ProductCode.Trim();
 
-                var payload = new
-                {
-                    ProductCode = code,
-                    ProductName = product.ProductName.Trim(),
-                    Category = string.IsNullOrWhiteSpace(product.Category) ? "Beverage" : product.Category.Trim(),
-                    product.UnitPrice,
-                    IsActive = true
-                };
-                var response = await _http.PostAsJsonAsync("manager/products", payload);
-                if (response.IsSuccessStatusCode) return (true, null);
-                return (false, await ExtractErrorMessageAsync(response));
-            }
-            catch (Exception ex)
+            return await SendJsonWithDetailsAsync(() => _http.PostAsJsonAsync("manager/products", new
             {
-                return (false, ex.InnerException?.Message ?? ex.Message);
-            }
+                ProductCode = code,
+                ProductName = product.ProductName.Trim(),
+                Category = string.IsNullOrWhiteSpace(product.Category) ? "Beverage" : product.Category.Trim(),
+                product.UnitPrice,
+                IsActive = true
+            }));
         }
-
-        public async Task<bool> AddProductAsync(Product product) =>
-            (await AddProductWithDetailsAsync(product)).Success;
 
         public async Task<(bool Success, string? Error)> UpdateProductWithDetailsAsync(Product product)
         {
-            try
-            {
-                var code = string.IsNullOrWhiteSpace(product.ProductCode)
-                    ? $"{TenantCode}-PRD-{product.ProductId:D3}"
-                    : product.ProductCode.Trim();
+            var code = string.IsNullOrWhiteSpace(product.ProductCode)
+                ? $"{TenantCode}-PRD-{product.ProductId:D3}"
+                : product.ProductCode.Trim();
 
-                var payload = new
-                {
-                    ProductCode = code,
-                    ProductName = product.ProductName.Trim(),
-                    Category = string.IsNullOrWhiteSpace(product.Category) ? "Beverage" : product.Category.Trim(),
-                    product.UnitPrice,
-                    product.IsActive
-                };
-                var response = await _http.PutAsJsonAsync($"manager/products/{product.ProductId}", payload);
-                if (response.IsSuccessStatusCode) return (true, null);
-                return (false, await ExtractErrorMessageAsync(response));
-            }
-            catch (Exception ex)
+            return await SendJsonWithDetailsAsync(() => _http.PutAsJsonAsync($"manager/products/{product.ProductId}", new
             {
-                return (false, ex.InnerException?.Message ?? ex.Message);
-            }
+                ProductCode = code,
+                ProductName = product.ProductName.Trim(),
+                Category = string.IsNullOrWhiteSpace(product.Category) ? "Beverage" : product.Category.Trim(),
+                product.UnitPrice,
+                product.IsActive
+            }));
         }
-
-        public async Task<bool> UpdateProductAsync(Product product) =>
-            (await UpdateProductWithDetailsAsync(product)).Success;
 
         public async Task<bool> ArchiveProductAsync(int id, string reason) =>
             (await _http.PostAsJsonAsync($"manager/products/{id}/archive", new { Reason = reason })).IsSuccessStatusCode;
-
-        public async Task<bool> RestoreProductAsync(int id, string reason) =>
-            (await _http.PostAsJsonAsync($"manager/products/{id}/restore", new { Reason = reason })).IsSuccessStatusCode;
 
         // --- PURCHASES ---
         public async Task<List<PurchaseDto>> GetPurchasesAsync(bool archived = false) =>
@@ -328,8 +225,9 @@ namespace ManagerUI.Services
             try
             {
                 var response = await _http.GetAsync($"manager/purchases/{id}");
-                if (!response.IsSuccessStatusCode) return null;
-                return await response.Content.ReadFromJsonAsync<PurchaseDto>(JsonOptions);
+                return response.IsSuccessStatusCode
+                    ? await response.Content.ReadFromJsonAsync<PurchaseDto>(JsonOptions)
+                    : null;
             }
             catch
             {
@@ -337,120 +235,14 @@ namespace ManagerUI.Services
             }
         }
 
-        public async Task<(bool Success, string? Error)> AddPurchaseWithDetailsAsync(object payload)
-        {
-            try
-            {
-                var normalized = NormalizePurchasePayload(payload);
-                var response = await _http.PostAsJsonAsync("staff/purchases", normalized);
-                if (response.IsSuccessStatusCode) return (true, null);
-                return (false, await ExtractErrorMessageAsync(response));
-            }
-            catch (Exception ex)
-            {
-                return (false, ex.InnerException?.Message ?? ex.Message);
-            }
-        }
+        public async Task<(bool Success, string? Error)> AddPurchaseWithDetailsAsync(object payload) =>
+            await SendJsonWithDetailsAsync(() => _http.PostAsJsonAsync("staff/purchases", payload));
 
-        public async Task<bool> AddPurchaseAsync(Purchase purchase) =>
-            (await AddPurchaseWithDetailsAsync(new
-            {
-                purchase.CustomerId,
-                PaymentMethod = string.IsNullOrWhiteSpace(purchase.PaymentMethod) ? "Cash" : purchase.PaymentMethod,
-                PurchaseItems = purchase.PurchaseItems.Select(i => new { i.ProductId, i.Quantity }).ToList()
-            })).Success;
-
-        public async Task<bool> AddPurchaseAsync(object payload) =>
-            (await AddPurchaseWithDetailsAsync(payload)).Success;
-
-        public async Task<(bool Success, string? Error)> UpdatePurchaseWithDetailsAsync(object payload, int purchaseId)
-        {
-            try
-            {
-                var normalized = NormalizePurchasePayload(payload);
-                var response = await _http.PutAsJsonAsync($"manager/purchases/{purchaseId}", normalized);
-                if (response.IsSuccessStatusCode) return (true, null);
-                return (false, await ExtractErrorMessageAsync(response));
-            }
-            catch (Exception ex)
-            {
-                return (false, ex.InnerException?.Message ?? ex.Message);
-            }
-        }
-
-        public async Task<bool> UpdatePurchaseAsync(Purchase purchase, int purchaseId) =>
-            (await UpdatePurchaseWithDetailsAsync(new
-            {
-                purchase.CustomerId,
-                PaymentMethod = string.IsNullOrWhiteSpace(purchase.PaymentMethod) ? "Cash" : purchase.PaymentMethod,
-                PurchaseItems = purchase.PurchaseItems.Select(i => new { i.ProductId, i.Quantity }).ToList()
-            }, purchaseId)).Success;
-
-        public async Task<bool> UpdatePurchaseAsync(object payload, int purchaseId) =>
-            (await UpdatePurchaseWithDetailsAsync(payload, purchaseId)).Success;
+        public async Task<(bool Success, string? Error)> UpdatePurchaseWithDetailsAsync(object payload, int purchaseId) =>
+            await SendJsonWithDetailsAsync(() => _http.PutAsJsonAsync($"manager/purchases/{purchaseId}", payload));
 
         public async Task<bool> ArchivePurchaseAsync(int id, string reason) =>
             (await _http.PostAsJsonAsync($"manager/purchases/{id}/archive", new { Reason = reason })).IsSuccessStatusCode;
-
-        public async Task<bool> RestorePurchaseAsync(int id, string reason) =>
-            (await _http.PostAsJsonAsync($"manager/purchases/{id}/restore", new { Reason = reason })).IsSuccessStatusCode;
-
-        private static object NormalizePurchasePayload(object payload)
-        {
-            var json = JsonSerializer.Serialize(payload);
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-
-            int customerId = 0;
-            if (root.TryGetProperty("CustomerId", out var cid) || root.TryGetProperty("customerId", out cid))
-                customerId = cid.GetInt32();
-
-            string paymentMethod = "Cash";
-            if ((root.TryGetProperty("PaymentMethod", out var pm) || root.TryGetProperty("paymentMethod", out pm))
-                && pm.ValueKind == JsonValueKind.String
-                && !string.IsNullOrWhiteSpace(pm.GetString()))
-            {
-                paymentMethod = pm.GetString()!;
-            }
-
-            string? paymentNotes = null;
-            if ((root.TryGetProperty("PaymentNotes", out var pn) || root.TryGetProperty("paymentNotes", out pn))
-                && pn.ValueKind == JsonValueKind.String
-                && !string.IsNullOrWhiteSpace(pn.GetString()))
-            {
-                paymentNotes = pn.GetString()!.Trim();
-            }
-
-            var items = new List<object>();
-            if (root.TryGetProperty("PurchaseItems", out var itemsElem) ||
-                root.TryGetProperty("purchaseItems", out itemsElem) ||
-                root.TryGetProperty("Items", out itemsElem) ||
-                root.TryGetProperty("items", out itemsElem))
-            {
-                if (itemsElem.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var el in itemsElem.EnumerateArray())
-                    {
-                        int pid = 0;
-                        int qty = 1;
-                        if (el.TryGetProperty("ProductId", out var pProp) || el.TryGetProperty("productId", out pProp))
-                            pid = pProp.GetInt32();
-                        if (el.TryGetProperty("Quantity", out var qProp) || el.TryGetProperty("quantity", out qProp))
-                            qty = qProp.GetInt32();
-                        if (pid > 0 && qty > 0)
-                            items.Add(new { ProductId = pid, Quantity = qty });
-                    }
-                }
-            }
-
-            return new
-            {
-                CustomerId = customerId,
-                PaymentMethod = paymentMethod,
-                PaymentNotes = paymentNotes,
-                PurchaseItems = items
-            };
-        }
 
         // --- PAYMENTS ---
         public async Task<List<PaymentDto>> GetPaymentsAsync(string? search = null, string? paymentMethod = null, DateTime? fromDate = null, DateTime? toDate = null)
@@ -458,18 +250,28 @@ namespace ManagerUI.Services
             var queryParts = new List<string>();
             if (!string.IsNullOrWhiteSpace(search))
                 queryParts.Add($"search={Uri.EscapeDataString(search.Trim())}");
-            if (!string.IsNullOrWhiteSpace(paymentMethod) && !paymentMethod.Equals("All", StringComparison.OrdinalIgnoreCase))
-                queryParts.Add($"method={Uri.EscapeDataString(paymentMethod.Trim())}");
+
+            var method = paymentMethod?.Trim();
+            if (!string.IsNullOrWhiteSpace(method)
+                && !method.Equals("All", StringComparison.OrdinalIgnoreCase)
+                && !method.Equals("All Methods", StringComparison.OrdinalIgnoreCase)
+                && !method.StartsWith("All ", StringComparison.OrdinalIgnoreCase))
+            {
+                queryParts.Add($"method={Uri.EscapeDataString(method)}");
+            }
+
             if (fromDate.HasValue)
                 queryParts.Add($"fromDate={Uri.EscapeDataString(fromDate.Value.ToString("yyyy-MM-dd"))}");
             if (toDate.HasValue)
                 queryParts.Add($"toDate={Uri.EscapeDataString(toDate.Value.ToString("yyyy-MM-dd"))}");
 
-            var endpoint = queryParts.Count > 0
-                ? $"manager/payments?{string.Join("&", queryParts)}"
-                : "manager/payments";
+            var endpoint = queryParts.Count > 0 ? $"manager/payments?{string.Join("&", queryParts)}" : "manager/payments";
 
-            return await GetSafeListAsync<PaymentDto>(endpoint);
+            using var response = await _http.GetAsync(endpoint);
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException($"GET {endpoint} failed ({(int)response.StatusCode}): {await ExtractErrorMessageAsync(response)}");
+
+            return await response.Content.ReadFromJsonAsync<List<PaymentDto>>(JsonOptions) ?? new List<PaymentDto>();
         }
 
         public async Task<CustomerPaymentHistoryDto?> GetCustomerPaymentHistoryAsync(int customerId)
@@ -477,8 +279,9 @@ namespace ManagerUI.Services
             try
             {
                 var response = await _http.GetAsync($"manager/payments/customer/{customerId}");
-                if (!response.IsSuccessStatusCode) return null;
-                return await response.Content.ReadFromJsonAsync<CustomerPaymentHistoryDto>(JsonOptions);
+                return response.IsSuccessStatusCode
+                    ? await response.Content.ReadFromJsonAsync<CustomerPaymentHistoryDto>(JsonOptions)
+                    : null;
             }
             catch
             {
@@ -487,113 +290,40 @@ namespace ManagerUI.Services
         }
 
         public async Task<(bool Success, string? Error)> CorrectPaymentWithDetailsAsync(
-            int paymentId, string paymentMethod, decimal amountPaid, string? notes, string reason)
-        {
-            try
+            int paymentId, string paymentMethod, decimal amountPaid, string? notes, string reason) =>
+            await SendJsonWithDetailsAsync(() => _http.PutAsJsonAsync($"manager/payments/{paymentId}/correct", new
             {
-                var payload = new
-                {
-                    PaymentMethod = paymentMethod,
-                    AmountPaid = amountPaid,
-                    Notes = notes,
-                    Reason = reason
-                };
-                var response = await _http.PutAsJsonAsync($"manager/payments/{paymentId}/correct", payload);
-                if (response.IsSuccessStatusCode) return (true, null);
-                return (false, await ExtractErrorMessageAsync(response));
-            }
-            catch (Exception ex)
-            {
-                return (false, ex.InnerException?.Message ?? ex.Message);
-            }
-        }
+                PaymentMethod = paymentMethod,
+                AmountPaid = amountPaid,
+                Notes = notes,
+                Reason = reason
+            }));
 
-        public async Task<(bool Success, string? Error)> VoidPaymentWithDetailsAsync(int paymentId, string reason)
-        {
-            try
-            {
-                var response = await _http.PostAsJsonAsync($"manager/payments/{paymentId}/void", new { Reason = reason });
-                if (response.IsSuccessStatusCode) return (true, null);
-                return (false, await ExtractErrorMessageAsync(response));
-            }
-            catch (Exception ex)
-            {
-                return (false, ex.InnerException?.Message ?? ex.Message);
-            }
-        }
+        public async Task<(bool Success, string? Error)> VoidPaymentWithDetailsAsync(int paymentId, string reason) =>
+            await SendJsonWithDetailsAsync(() => _http.PostAsJsonAsync($"manager/payments/{paymentId}/void", new { Reason = reason }));
 
         // --- CUSTOMER SUPPORT / TICKETS ---
         public async Task<List<CustomerSupport>> GetTicketsAsync(bool archived = false) =>
             await GetSafeListAsync<CustomerSupport>($"manager/customer-support?archived={archived}");
 
-        public async Task<List<CustomerSupport>> GetSupportListAsync() =>
-            await GetTicketsAsync();
-
-        public async Task<(bool Success, string? Error)> AddSupportWithDetailsAsync(CustomerSupport support)
-        {
-            try
+        public async Task<(bool Success, string? Error)> AddSupportWithDetailsAsync(CustomerSupport support) =>
+            await SendJsonWithDetailsAsync(() => _http.PostAsJsonAsync("manager/customer-support", new
             {
-                var payload = new
-                {
-                    CustomerName = support.CustomerName.Trim(),
-                    Type = string.IsNullOrWhiteSpace(support.Type) ? "Inquiry" : support.Type.Trim(),
-                    Message = support.Message.Trim()
-                };
-                var response = await _http.PostAsJsonAsync("manager/customer-support", payload);
-                if (response.IsSuccessStatusCode) return (true, null);
-                return (false, await ExtractErrorMessageAsync(response));
-            }
-            catch (Exception ex)
+                CustomerName = support.CustomerName.Trim(),
+                Type = string.IsNullOrWhiteSpace(support.Type) ? "Inquiry" : support.Type.Trim(),
+                Message = support.Message.Trim()
+            }));
+
+        public async Task<(bool Success, string? Error)> UpdateSupportWithDetailsAsync(CustomerSupport support) =>
+            await SendJsonWithDetailsAsync(() => _http.PutAsJsonAsync($"manager/customer-support/{support.CustomerSupportId}", new
             {
-                return (false, ex.InnerException?.Message ?? ex.Message);
-            }
-        }
+                CustomerName = support.CustomerName.Trim(),
+                Type = string.IsNullOrWhiteSpace(support.Type) ? "Inquiry" : support.Type.Trim(),
+                Message = support.Message.Trim()
+            }));
 
-        public async Task<(bool Success, string? Error)> UpdateSupportWithDetailsAsync(CustomerSupport support)
-        {
-            try
-            {
-                var payload = new
-                {
-                    CustomerName = support.CustomerName.Trim(),
-                    Type = string.IsNullOrWhiteSpace(support.Type) ? "Inquiry" : support.Type.Trim(),
-                    Message = support.Message.Trim()
-                };
-                var response = await _http.PutAsJsonAsync($"manager/customer-support/{support.CustomerSupportId}", payload);
-                if (response.IsSuccessStatusCode) return (true, null);
-                return (false, await ExtractErrorMessageAsync(response));
-            }
-            catch (Exception ex)
-            {
-                return (false, ex.InnerException?.Message ?? ex.Message);
-            }
-        }
-
-        public async Task<bool> AddInquiryAsync(CustomerSupport support) =>
-            (await AddSupportWithDetailsAsync(support)).Success;
-
-        public async Task<bool> AddSupportAsync(CustomerSupport support) =>
-            (await AddSupportWithDetailsAsync(support)).Success;
-
-        public async Task<(bool Success, string? Error)> ResolveTicketWithDetailsAsync(int id)
-        {
-            try
-            {
-                var response = await _http.PutAsync($"manager/customer-support/{id}/resolve", null);
-                if (response.IsSuccessStatusCode) return (true, null);
-                return (false, await ExtractErrorMessageAsync(response));
-            }
-            catch (Exception ex)
-            {
-                return (false, ex.InnerException?.Message ?? ex.Message);
-            }
-        }
-
-        public async Task<bool> ResolveTicketAsync(int id) =>
-            (await ResolveTicketWithDetailsAsync(id)).Success;
-
-        public async Task<bool> ResolveSupportAsync(int id) =>
-            await ResolveTicketAsync(id);
+        public async Task<(bool Success, string? Error)> ResolveTicketWithDetailsAsync(int id) =>
+            await SendJsonWithDetailsAsync(() => _http.PutAsync($"manager/customer-support/{id}/resolve", null));
 
         public async Task<bool> DeleteTicketAsync(int id) =>
             (await _http.PostAsJsonAsync($"manager/customer-support/{id}/archive", new { Reason = "Removed by manager" })).IsSuccessStatusCode;
@@ -657,6 +387,21 @@ namespace ManagerUI.Services
                 return new SyncStatusDto { IsCloudReachable = false, Message = $"Backup sync deferred (working offline): {ex.Message}" };
             }
             return new SyncStatusDto { IsCloudReachable = false, Message = "Cloud backup endpoint offline; local data is safe." };
+        }
+
+        private static async Task<(bool Success, string? Error)> SendJsonWithDetailsAsync(Func<Task<HttpResponseMessage>> requestFunc)
+        {
+            try
+            {
+                var response = await requestFunc();
+                return response.IsSuccessStatusCode
+                    ? (true, null)
+                    : (false, await ExtractErrorMessageAsync(response));
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.InnerException?.Message ?? ex.Message);
+            }
         }
 
         private static async Task<string> ExtractErrorMessageAsync(HttpResponseMessage response)

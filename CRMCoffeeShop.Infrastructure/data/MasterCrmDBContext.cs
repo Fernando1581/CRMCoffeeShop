@@ -21,6 +21,10 @@ namespace CRMCoffeeShop.infrastructure.data
         public DbSet<SystemSetting> SystemSettings { get; set; } = null!;
         public DbSet<AuditLog> AuditLogs { get; set; } = null!;
 
+        public DbSet<SubscriptionPlan> SubscriptionPlans { get; set; } = null!;
+        public DbSet<SubscriptionPlanFeature> SubscriptionPlanFeatures { get; set; } = null!;
+        public DbSet<TenantSubscription> TenantSubscriptions { get; set; } = null!;
+
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
         {
             if (!optionsBuilder.IsConfigured)
@@ -48,7 +52,6 @@ namespace CRMCoffeeShop.infrastructure.data
                 entity.Property(e => e.Username).HasMaxLength(100).IsRequired();
                 entity.Property(e => e.FullName).HasMaxLength(150).IsRequired();
                 entity.Property(e => e.Role).HasMaxLength(50).IsRequired();
-
                 entity.Property(e => e.TenantCode).HasMaxLength(50).IsRequired(false);
             });
 
@@ -63,6 +66,40 @@ namespace CRMCoffeeShop.infrastructure.data
             {
                 entity.HasKey(e => e.AuditLogId);
                 entity.Property(e => e.TenantCode).HasMaxLength(50).IsRequired(false);
+            });
+
+            modelBuilder.Entity<SubscriptionPlan>(entity =>
+            {
+                entity.HasKey(e => e.SubscriptionPlanId);
+                entity.HasIndex(e => e.PlanCode).IsUnique();
+                entity.Property(e => e.PlanCode).HasMaxLength(50).IsRequired();
+                entity.Property(e => e.PlanName).HasMaxLength(120).IsRequired();
+                entity.Property(e => e.Description).HasMaxLength(500);
+                entity.Property(e => e.MonthlyPrice).HasPrecision(18, 2);
+            });
+
+            modelBuilder.Entity<SubscriptionPlanFeature>(entity =>
+            {
+                entity.HasKey(e => e.SubscriptionPlanFeatureId);
+                entity.HasIndex(e => new { e.SubscriptionPlanId, e.FeatureKey }).IsUnique();
+                entity.Property(e => e.FeatureKey).HasMaxLength(60).IsRequired();
+                entity.HasOne(e => e.SubscriptionPlan)
+                      .WithMany(p => p.Features)
+                      .HasForeignKey(e => e.SubscriptionPlanId)
+                      .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<TenantSubscription>(entity =>
+            {
+                entity.HasKey(e => e.TenantSubscriptionId);
+                entity.HasIndex(e => e.TenantCode).IsUnique();
+                entity.Property(e => e.TenantCode).HasMaxLength(50).IsRequired();
+                entity.Property(e => e.Status).HasMaxLength(30).IsRequired();
+                entity.Property(e => e.UpdatedBy).HasMaxLength(100).IsRequired();
+                entity.HasOne(e => e.SubscriptionPlan)
+                      .WithMany(p => p.TenantSubscriptions)
+                      .HasForeignKey(e => e.SubscriptionPlanId)
+                      .OnDelete(DeleteBehavior.Restrict);
             });
         }
     }

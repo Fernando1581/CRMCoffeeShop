@@ -3,6 +3,7 @@ using System.Linq;
 using CRMCoffeeShop.api.Security;
 using CRMCoffeeShop.api.Services;
 using CRMCoffeeShop.infrastructure.data;
+using CRMCoffeeShop.infrastructure.security; // FIXED
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -16,11 +17,21 @@ builder.Services.AddDbContext<MasterCrmDBContext>(options =>
 
 builder.Services.AddSingleton<SessionTokenService>();
 builder.Services.AddScoped<ITenantContextProvider, TenantContextProvider>();
+
+// System, Subscription & Admin Services
+builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<ISubscriptionService, SubscriptionService>();
+builder.Services.AddScoped<IAccountService, AccountService>();
+builder.Services.AddScoped<IBranchService, BranchService>();
+builder.Services.AddScoped<ISystemSettingsService, SystemSettingsService>();
+builder.Services.AddScoped<IFunctionRoomService, FunctionRoomService>();
+
+// Core Domain & BI Services
 builder.Services.AddScoped<ICustomerService, CustomerService>();
 builder.Services.AddScoped<IProductService, ProductService>();
 builder.Services.AddScoped<IPurchaseService, PurchaseService>();
 builder.Services.AddScoped<IPaymentService, PaymentService>();
-builder.Services.AddScoped<ISupportTicketService, SupportTicketService>();
+builder.Services.AddScoped<ISupportTicketService, CustomerSupportService>();
 builder.Services.AddScoped<IBiAnalyticsService, BiAnalyticsService>();
 builder.Services.AddScoped<IRetentionService, RetentionService>();
 builder.Services.AddScoped<IReportsService, ReportsService>();
@@ -85,6 +96,23 @@ app.Use(async (context, next) =>
         provider.CurrentTenant = (string.IsNullOrWhiteSpace(session.TenantCode) || session.TenantCode == "ALL")
             ? "TenantA"
             : session.TenantCode;
+    }
+
+    if (session.Role != "Super Admin" && !path.StartsWith("/auth/subscription"))
+    {
+        var subscriptionService = context.RequestServices.GetRequiredService<ISubscriptionService>();
+        var accessCheck = await subscriptionService.ValidateTenantAccessAsync(provider.CurrentTenant);
+        if (!accessCheck.IsAllowed)
+        {
+            context.Response.StatusCode = 403;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                message = accessCheck.DenialReason ?? "Your organization's subscription is inactive or expired.",
+                code = "SUBSCRIPTION_INACTIVE",
+                status = accessCheck.Subscription?.EffectiveStatus ?? "Inactive"
+            });
+            return;
+        }
     }
 
     await next();

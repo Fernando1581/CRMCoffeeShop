@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using ManagerUI.Services;
 
-namespace ManagerUI.UI
+namespace ManagerUI.UI.Shared
 {
     public static class CustomerPaymentHistoryModal
     {

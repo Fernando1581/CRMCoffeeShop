@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Text.RegularExpressions;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
@@ -15,13 +17,11 @@ namespace CRMCoffeeShop.infrastructure.data
         TenantCrmDbContext CreateActiveDbContext(string? tenantOverride = null);
         TenantCrmDbContext CreateLocalSqlDbContext(string? tenantOverride = null);
         TenantCrmDbContext CreateMonsterAspDbContext(string? tenantOverride = null);
-
-        TenantCrmDbContext CreateLocalDbContext(string? tenantOverride = null);
-        TenantCrmDbContext CreateCloudDbContext(string? tenantOverride = null);
     }
 
     public class TenantContextProvider : ITenantContextProvider
     {
+        private static readonly Regex ValidTenantPattern = new(@"^[A-Za-z0-9_-]{1,50}$", RegexOptions.Compiled);
         private readonly IConfiguration _config;
 
         public string CurrentTenant { get; set; } = string.Empty;
@@ -39,12 +39,16 @@ namespace CRMCoffeeShop.infrastructure.data
             if (string.IsNullOrWhiteSpace(tenant))
                 throw new UnauthorizedAccessException("Tenant assignment is missing.");
 
-            return tenant.Replace(" ", "").Trim().ToUpperInvariant() switch
+            var compact = tenant.Replace(" ", "").Trim();
+            if (compact.Equals("ALL", StringComparison.OrdinalIgnoreCase) || !ValidTenantPattern.IsMatch(compact))
+                throw new UnauthorizedAccessException($"Invalid tenant identifier '{tenant}'.");
+
+            return compact.ToUpperInvariant() switch
             {
                 "TENANTA" => "TenantA",
                 "TENANTB" => "TenantB",
                 "TENANTC" => "TenantC",
-                _ => throw new UnauthorizedAccessException($"Unrecognized tenant '{tenant}'.")
+                _ => compact
             };
         }
 
@@ -60,8 +64,19 @@ namespace CRMCoffeeShop.infrastructure.data
         {
             var tenant = NormalizeTenant(tenantOverride ?? CurrentTenant);
             var connStr = _config.GetConnectionString($"Local_{tenant}");
+
             if (string.IsNullOrWhiteSpace(connStr))
-                throw new InvalidOperationException($"Connection string 'Local_{tenant}' is not configured.");
+            {
+                var template = _config.GetConnectionString("Local_TenantA")
+                               ?? _config.GetConnectionString("MasterLocal")
+                               ?? "Server=(localdb)\\MSSQLLocalDB;Database=KopiCo_Master;Trusted_Connection=True;TrustServerCertificate=True;";
+
+                var builder = new SqlConnectionStringBuilder(template)
+                {
+                    InitialCatalog = $"KopiCo_{tenant}"
+                };
+                connStr = builder.ConnectionString;
+            }
 
             var options = new DbContextOptionsBuilder<TenantCrmDbContext>()
                 .UseSqlServer(connStr)
@@ -91,11 +106,5 @@ namespace CRMCoffeeShop.infrastructure.data
                 .Options;
             return new TenantCrmDbContext(options);
         }
-
-        public TenantCrmDbContext CreateLocalDbContext(string? tenantOverride = null) =>
-            CreateActiveDbContext(tenantOverride);
-
-        public TenantCrmDbContext CreateCloudDbContext(string? tenantOverride = null) =>
-            CreateMonsterAspDbContext(tenantOverride);
     }
 }

@@ -2,9 +2,13 @@
 using System.Drawing;
 using System.Windows.Forms;
 using ManagerUI.Services;
-using ManagerUI.UI;
+using ManagerUI.UI.Admin;
+using ManagerUI.UI.Manager;
+using ManagerUI.UI.Shared;
+using ManagerUI.UI.Staff;
+using ManagerUI.UI.SuperAdmin;
 
-namespace ManagerUI
+namespace ManagerUI.UI
 {
     public class LoginForm : Form
     {
@@ -43,34 +47,10 @@ namespace ManagerUI
                 UseMnemonic = false
             };
 
-            var lblUser = new Label
-            {
-                Text = "Username:",
-                Location = new Point(45, 118),
-                AutoSize = true
-            };
-
-            var txtUser = new TextBox
-            {
-                Location = new Point(45, 142),
-                Width = 350,
-                Font = new Font("Segoe UI", 10.5f)
-            };
-
-            var lblPass = new Label
-            {
-                Text = "Password:",
-                Location = new Point(45, 190),
-                AutoSize = true
-            };
-
-            var txtPass = new TextBox
-            {
-                Location = new Point(45, 214),
-                Width = 350,
-                Font = new Font("Segoe UI", 10.5f),
-                UseSystemPasswordChar = true
-            };
+            var lblUser = new Label { Text = "Username:", Location = new Point(45, 118), AutoSize = true };
+            var txtUser = new TextBox { Location = new Point(45, 142), Width = 350, Font = new Font("Segoe UI", 10.5f) };
+            var lblPass = new Label { Text = "Password:", Location = new Point(45, 190), AutoSize = true };
+            var txtPass = new TextBox { Location = new Point(45, 214), Width = 350, Font = new Font("Segoe UI", 10.5f), UseSystemPasswordChar = true };
 
             var btnLogin = DialogHelper.CreatePrimaryButton("Sign In", 350, 44);
             btnLogin.Location = new Point(45, 275);

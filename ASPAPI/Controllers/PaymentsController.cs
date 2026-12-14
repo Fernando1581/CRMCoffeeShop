@@ -59,7 +59,6 @@ public class PaymentsController(IPaymentService service) : ControllerBase
         catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
     }
 
-    // Permanent deletion is strictly disallowed for audit preservation
     [HttpDelete("manager/payments/{id:int}")]
     public IActionResult Delete(int id)
     {

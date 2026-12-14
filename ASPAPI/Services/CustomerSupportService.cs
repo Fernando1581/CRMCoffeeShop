@@ -19,11 +19,11 @@ public interface ISupportTicketService
     Task<bool> RestoreAsync(int id, string reason);
 }
 
-public class SupportTicketService(ITenantContextProvider tenantProvider) : ISupportTicketService
+public class CustomerSupportService(ITenantContextProvider tenantProvider) : ISupportTicketService
 {
     public async Task<List<CustomerSupport>> GetAllAsync(bool includeArchived = false)
     {
-        using var db = tenantProvider.CreateLocalDbContext();
+        using var db = tenantProvider.CreateActiveDbContext();
         var q = db.CustomerSupports.AsNoTracking();
         q = includeArchived ? q.Where(t => t.IsArchived) : q.Where(t => !t.IsArchived);
         return await q.OrderByDescending(t => t.CreatedAt).ToListAsync();
@@ -34,7 +34,7 @@ public class SupportTicketService(ITenantContextProvider tenantProvider) : ISupp
         if (tenantProvider.CurrentRole is not ("Staff" or "Manager" or "Admin" or "Super Admin"))
             throw new UnauthorizedAccessException("Unauthorized role for logging support records.");
 
-        using var db = tenantProvider.CreateLocalDbContext();
+        using var db = tenantProvider.CreateActiveDbContext();
         var t = new CustomerSupport
         {
             CustomerName = r.CustomerName.Trim(),
@@ -68,7 +68,7 @@ public class SupportTicketService(ITenantContextProvider tenantProvider) : ISupp
         if (tenantProvider.CurrentRole is not ("Staff" or "Manager" or "Admin" or "Super Admin"))
             throw new UnauthorizedAccessException("Unauthorized role for editing customer support records.");
 
-        using var db = tenantProvider.CreateLocalDbContext();
+        using var db = tenantProvider.CreateActiveDbContext();
         var t = await db.CustomerSupports.FirstOrDefaultAsync(x => x.CustomerSupportId == id && !x.IsArchived);
         if (t is null) return null;
 
@@ -110,7 +110,7 @@ public class SupportTicketService(ITenantContextProvider tenantProvider) : ISupp
         if (tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
             throw new UnauthorizedAccessException("Only authorized Managers or Admins can resolve customer support records.");
 
-        using var db = tenantProvider.CreateLocalDbContext();
+        using var db = tenantProvider.CreateActiveDbContext();
         var t = await db.CustomerSupports.FindAsync(id);
         if (t is null) return null;
 
@@ -139,7 +139,7 @@ public class SupportTicketService(ITenantContextProvider tenantProvider) : ISupp
         if (tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
             throw new UnauthorizedAccessException("Only authorized Managers or Admins can archive support records.");
 
-        using var db = tenantProvider.CreateLocalDbContext();
+        using var db = tenantProvider.CreateActiveDbContext();
         var t = await db.CustomerSupports.FindAsync(id);
         if (t is null) return false;
 
@@ -152,6 +152,7 @@ public class SupportTicketService(ITenantContextProvider tenantProvider) : ISupp
 
         db.AuditLogs.Add(new AuditLog
         {
+            TenantCode = tenantProvider.CurrentTenant,
             EntityType = "CustomerSupport",
             EntityId = id,
             EntityName = $"{t.Type} - {t.CustomerName}",
@@ -169,7 +170,7 @@ public class SupportTicketService(ITenantContextProvider tenantProvider) : ISupp
         if (tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
             throw new UnauthorizedAccessException("Only authorized Managers or Admins can restore archived support records.");
 
-        using var db = tenantProvider.CreateLocalDbContext();
+        using var db = tenantProvider.CreateActiveDbContext();
         var t = await db.CustomerSupports.FindAsync(id);
         if (t is null) return false;
 
@@ -182,6 +183,7 @@ public class SupportTicketService(ITenantContextProvider tenantProvider) : ISupp
 
         db.AuditLogs.Add(new AuditLog
         {
+            TenantCode = tenantProvider.CurrentTenant,
             EntityType = "CustomerSupport",
             EntityId = id,
             EntityName = $"{t.Type} - {t.CustomerName}",

@@ -2,7 +2,9 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Security;
 using CRMCoffeeShop.api.Services;
+using CRMCoffeeShop.domain.entities;
 using CRMCoffeeShop.infrastructure.data;
 using Microsoft.AspNetCore.Mvc;
 
@@ -44,6 +46,7 @@ public class SyncController : ControllerBase
     }
 
     [HttpPost("run")]
+    [RequireFeature(SubscriptionFeatureKeys.CloudSync)]
     public async Task<ActionResult<SyncStatusDto>> RunSync([FromQuery] string? tenantCode = null)
     {
         try
@@ -67,6 +70,7 @@ public class SyncController : ControllerBase
     }
 
     [HttpPost("run-all")]
+    [RequireFeature(SubscriptionFeatureKeys.CloudSync)]
     public async Task<ActionResult<List<SyncStatusDto>>> RunSyncAll()
     {
         try

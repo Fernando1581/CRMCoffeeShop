@@ -1,6 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Text;
 
 namespace CRMCoffeeShop.domain.entities
 {
@@ -15,7 +13,5 @@ namespace CRMCoffeeShop.domain.entities
         public bool IsActive { get; set; } = true;
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-
-        public ICollection<Device> Devices { get; set; } = new List<Device>();
     }
 }

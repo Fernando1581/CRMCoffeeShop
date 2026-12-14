@@ -1,6 +1,6 @@
 ﻿using CRMCoffeeShop.infrastructure.data;
 
-namespace CRMCoffeeShop.api.Security;
+namespace CRMCoffeeShop.infrastructure.security;
 
 public static class RoleGuard
 {

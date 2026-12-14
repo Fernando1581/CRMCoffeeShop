@@ -1,25 +1,24 @@
-﻿using System.Threading.Tasks;
+﻿using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Security;
+using CRMCoffeeShop.api.Services;
 using CRMCoffeeShop.domain.entities;
-using CRMCoffeeShop.infrastructure.data;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 
 namespace CRMCoffeeShop.api.Controllers;
 
 [ApiController]
-public class BranchesController(MasterCrmDBContext masterDb) : ControllerBase
+[RequireFeature(SubscriptionFeatureKeys.BranchManagement)]
+public class BranchesController(IBranchService branchService) : ControllerBase
 {
     [HttpGet("system/branches")]
-    public async Task<IActionResult> GetAll() =>
-        Ok(await masterDb.Companies.AsNoTracking().ToListAsync());
+    public async Task<IActionResult> GetAll() => Ok(await branchService.GetAllAsync());
 
     [HttpPost("system/branches")]
     public async Task<IActionResult> Save([FromBody] Company branch)
     {
-        if (branch.CompanyId == 0) masterDb.Companies.Add(branch);
-        else masterDb.Companies.Update(branch);
-
-        await masterDb.SaveChangesAsync();
-        return Ok(branch);
+        try { return Ok(await branchService.SaveAsync(branch)); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
     }
 }

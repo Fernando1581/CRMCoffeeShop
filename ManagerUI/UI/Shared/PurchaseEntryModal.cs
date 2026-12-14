@@ -7,7 +7,7 @@ using System.Windows.Forms;
 using CRMCoffeeShop.domain.entities;
 using ManagerUI.Services;
 
-namespace ManagerUI.UI
+namespace ManagerUI.UI.Shared
 {
     public static class PurchaseEntryModal
     {

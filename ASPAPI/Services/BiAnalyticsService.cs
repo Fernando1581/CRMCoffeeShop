@@ -20,6 +20,8 @@ namespace CRMCoffeeShop.api.Services
     {
         private readonly ITenantContextProvider _tenantProvider;
         private readonly MasterCrmDBContext _masterDb;
+        private static readonly HashSet<string> ValidActionStatuses =
+            new(StringComparer.Ordinal) { "Pending", "In Progress", "Completed" };
 
         public BiAnalyticsService(ITenantContextProvider tenantProvider, MasterCrmDBContext masterDb)
         {
@@ -39,7 +41,7 @@ namespace CRMCoffeeShop.api.Services
             if (_tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
                 throw new UnauthorizedAccessException("Only Managers or Admins can update BI action statuses.");
 
-            if (status is not ("Pending" or "In Progress" or "Completed"))
+            if (!ValidActionStatuses.Contains(status))
                 throw new ArgumentException("Status must be Pending, In Progress, or Completed.");
 
             using var db = _tenantProvider.CreateActiveDbContext();
@@ -71,7 +73,8 @@ namespace CRMCoffeeShop.api.Services
                 Reason = $"Marked BI Recommended Action '{actionKey}' as {status}",
                 PerformedBy = _tenantProvider.CurrentActor,
                 ActorRole = _tenantProvider.CurrentRole,
-                PerformedAt = DateTime.UtcNow
+                PerformedAt = DateTime.UtcNow,
+                SyncId = Guid.NewGuid()
             });
 
             await db.SaveChangesAsync();
@@ -95,14 +98,26 @@ namespace CRMCoffeeShop.api.Services
                 .Where(c => !c.IsArchived)
                 .ToListAsync();
 
-            var allPurchases = await db.Purchases.AsNoTracking()
+            // Load only purchases in the reporting window — not the whole table.
+            var allPurchasesInRange = await db.Purchases.AsNoTracking()
                 .Include(p => p.PurchaseItems)
-                .Where(p => !p.IsArchived)
+                .Where(p => !p.IsArchived && p.PurchaseDate >= start && p.PurchaseDate <= end)
                 .ToListAsync();
 
-            var periodPurchases = allPurchases
-                .Where(p => p.PurchaseDate >= start && p.PurchaseDate <= end)
-                .ToList();
+            // Lightweight projection of historical purchases (last-purchase / total spend).
+            var historicalSummary = await db.Purchases.AsNoTracking()
+                .Where(p => !p.IsArchived)
+                .GroupBy(p => p.CustomerId)
+                .Select(g => new
+                {
+                    CustomerId = g.Key,
+                    Count = g.Count(),
+                    TotalSpent = g.Sum(x => x.TotalAmount),
+                    LastPurchaseDate = g.Max(x => x.PurchaseDate)
+                })
+                .ToListAsync();
+
+            var historicalByCustomer = historicalSummary.ToDictionary(x => x.CustomerId);
 
             var supports = await db.CustomerSupports.AsNoTracking()
                 .Where(s => !s.IsArchived && s.CreatedAt >= start && s.CreatedAt <= end)
@@ -111,26 +126,20 @@ namespace CRMCoffeeShop.api.Services
             var actionRecords = await db.BiActionRecords.AsNoTracking()
                 .ToDictionaryAsync(a => a.ActionKey, a => a.Status);
 
-            var purchasesByCustomer = allPurchases
-                .GroupBy(p => p.CustomerId)
-                .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.PurchaseDate).ToList());
-
-            var periodPurchasesByCustomer = periodPurchases
+            var periodPurchasesByCustomer = allPurchasesInRange
                 .GroupBy(p => p.CustomerId)
                 .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.PurchaseDate).ToList());
 
             var profiles = new List<BiCustomerDetailDto>();
             foreach (var c in customers)
             {
-                purchasesByCustomer.TryGetValue(c.CustomerId, out var custPurchases);
-                custPurchases ??= new List<Purchase>();
-
-                int totalCount = custPurchases.Count;
-                decimal totalSpent = custPurchases.Sum(p => p.TotalAmount);
-                DateTime? lastPurchase = custPurchases.FirstOrDefault()?.PurchaseDate;
+                historicalByCustomer.TryGetValue(c.CustomerId, out var hist);
+                int totalCount = hist?.Count ?? 0;
+                decimal totalSpent = hist?.TotalSpent ?? 0m;
+                DateTime? lastPurchase = hist?.LastPurchaseDate;
                 int? daysSinceLast = lastPurchase.HasValue
                     ? (int)Math.Floor((now.Date - lastPurchase.Value.Date).TotalDays)
-                    : null;
+                    : (int?)null;
 
                 string segment;
                 if (totalCount == 0)
@@ -139,7 +148,7 @@ namespace CRMCoffeeShop.api.Services
                         ? "New"
                         : "Never Purchased";
                 }
-                else if (daysSinceLast!.Value > inactiveThreshold)
+                else if (daysSinceLast is int d && d > inactiveThreshold)
                 {
                     segment = "Inactive";
                 }
@@ -156,9 +165,13 @@ namespace CRMCoffeeShop.api.Services
                     segment = "New";
                 }
 
-                string prevActivity = totalCount == 0
-                    ? "No purchases recorded yet"
-                    : $"{totalCount} purchase(s), Total {totalSpent:C2} (Last: {string.Join(", ", custPurchases.First().PurchaseItems.Select(i => $"{i.Quantity}x {i.ProductName}"))})";
+                string prevActivity = "No purchases recorded yet";
+                if (totalCount > 0 && periodPurchasesByCustomer.TryGetValue(c.CustomerId, out var recent) && recent.Count > 0)
+                {
+                    var items = recent.First().PurchaseItems
+                        .Select(i => $"{i.Quantity}x {i.ProductName}");
+                    prevActivity = $"{totalCount} purchase(s), Total {totalSpent:C2} (Last: {string.Join(", ", items)})";
+                }
 
                 profiles.Add(new BiCustomerDetailDto
                 {
@@ -209,7 +222,7 @@ namespace CRMCoffeeShop.api.Services
 
             int activeBuyersInPeriod = periodPurchasesByCustomer.Count;
             decimal avgFrequency = activeBuyersInPeriod > 0
-                ? Math.Round((decimal)periodPurchases.Count / activeBuyersInPeriod, 2)
+                ? Math.Round((decimal)allPurchasesInRange.Count / activeBuyersInPeriod, 2)
                 : 0m;
 
             var monthBuckets = BuildMonthSequence(start, end);
@@ -257,7 +270,7 @@ namespace CRMCoffeeShop.api.Services
             }).ToList();
 
             var customerLookup = customers.ToDictionary(c => c.CustomerId, c => c.FullName);
-            var productGroups = periodPurchases
+            var productGroups = allPurchasesInRange
                 .SelectMany(p => p.PurchaseItems.Select(i => new { Purchase = p, Item = i }))
                 .GroupBy(x => new { x.Item.ProductId, x.Item.ProductName })
                 .Select(g => new BiProductDrilldownDto
@@ -288,24 +301,14 @@ namespace CRMCoffeeShop.api.Services
                 DetailSummary = $"{p.ProductName}: {p.TotalQuantity} unit(s) sold ({p.TotalRevenue:C2})"
             }).ToList();
 
+            // Retention trend uses historical summary — no full-table Include.
             var retentionTrend = monthBuckets.Select(m =>
             {
                 var monthEnd = new DateTime(m.Year, m.Month, DateTime.DaysInMonth(m.Year, m.Month), 23, 59, 59, DateTimeKind.Utc);
-                var buyersUpToMonth = allPurchases
-                    .Where(p => p.PurchaseDate <= monthEnd)
-                    .GroupBy(p => p.CustomerId)
-                    .Select(g => new
-                    {
-                        CustomerId = g.Key,
-                        Count = g.Count(),
-                        LastDate = g.Max(x => x.PurchaseDate)
-                    })
-                    .ToList();
-
-                int retained = buyersUpToMonth.Count(b => b.Count >= 2 && (monthEnd.Date - b.LastDate.Date).TotalDays <= inactiveThreshold);
-                int churned = buyersUpToMonth.Count(b => (monthEnd.Date - b.LastDate.Date).TotalDays > inactiveThreshold);
-                decimal rate = buyersUpToMonth.Count > 0
-                    ? Math.Round((decimal)retained / buyersUpToMonth.Count * 100m, 1)
+                int retained = historicalSummary.Count(b => b.Count >= 2 && (monthEnd.Date - b.LastPurchaseDate.Date).TotalDays <= inactiveThreshold);
+                int churned = historicalSummary.Count(b => (monthEnd.Date - b.LastPurchaseDate.Date).TotalDays > inactiveThreshold);
+                decimal rate = historicalSummary.Count > 0
+                    ? Math.Round((decimal)retained / historicalSummary.Count * 100m, 1)
                     : 0m;
 
                 return new BiRetentionTrendPointDto

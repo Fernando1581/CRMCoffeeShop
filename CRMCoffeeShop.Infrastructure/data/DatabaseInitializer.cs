@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using CRMCoffeeShop.domain.entities;
 using CRMCoffeeShop.infrastructure.security;
@@ -15,6 +16,8 @@ namespace CRMCoffeeShop.infrastructure.data
             else
                 masterDb.Database.EnsureCreated();
 
+            EnsureMasterSubscriptionSchema(masterDb);
+
             if (!masterDb.Companies.Any())
             {
                 masterDb.Companies.AddRange(
@@ -24,6 +27,8 @@ namespace CRMCoffeeShop.infrastructure.data
                 );
                 masterDb.SaveChanges();
             }
+
+            SeedDefaultSubscriptions(masterDb);
 
             if (!masterDb.SystemSettings.Any())
             {
@@ -53,44 +58,197 @@ namespace CRMCoffeeShop.infrastructure.data
                 masterDb.SaveChanges();
             }
 
-            foreach (var tenant in new[] { "TenantA", "TenantB", "TenantC" })
+            var tenantCodes = masterDb.Companies
+                .AsNoTracking()
+                .Select(c => c.CompanyCode)
+                .ToList();
+
+            if (tenantCodes.Count == 0)
+                tenantCodes = new List<string> { "TenantA", "TenantB", "TenantC" };
+
+            foreach (var tenant in tenantCodes)
             {
-                try
+                InitializeTenantDatabase(tenantProvider, tenant);
+            }
+        }
+
+        public static void InitializeTenantDatabase(ITenantContextProvider tenantProvider, string tenant)
+        {
+            try
+            {
+                using var tenantDb = tenantProvider.CreateLocalSqlDbContext(tenant);
+                if (tenantDb.Database.GetPendingMigrations().Any())
+                    tenantDb.Database.Migrate();
+                else
+                    tenantDb.Database.EnsureCreated();
+
+                EnsureExtendedSchemaAndBackfill(tenantDb, tenant);
+
+                if (!tenantDb.Products.Any())
                 {
-                    using var tenantDb = tenantProvider.CreateLocalSqlDbContext(tenant);
-                    if (tenantDb.Database.GetPendingMigrations().Any())
-                        tenantDb.Database.Migrate();
-                    else
-                        tenantDb.Database.EnsureCreated();
-
-                    EnsureExtendedSchemaAndBackfill(tenantDb, tenant);
-
-                    if (!tenantDb.Products.Any())
-                    {
-                        tenantDb.Products.AddRange(
-                            new Product { ProductCode = $"{tenant}-ESP01", ProductName = "Caramel Macchiato", Category = "Espresso", UnitPrice = 4.75m, IsActive = true },
-                            new Product { ProductCode = $"{tenant}-CLD02", ProductName = "Vanilla Sweet Cream Cold Brew", Category = "Cold Brew", UnitPrice = 4.50m, IsActive = true },
-                            new Product { ProductCode = $"{tenant}-MTC03", ProductName = "Ceremonial Matcha Latte", Category = "Tea & Matcha", UnitPrice = 5.25m, IsActive = true },
-                            new Product { ProductCode = $"{tenant}-PST04", ProductName = "Butter Croissant", Category = "Pastry", UnitPrice = 3.50m, IsActive = true }
-                        );
-                        tenantDb.SaveChanges();
-                    }
-
-                    if (!tenantDb.LoyaltyRewards.Any())
-                    {
-                        tenantDb.LoyaltyRewards.AddRange(
-                            new LoyaltyReward { RewardName = "Free Handcrafted Espresso", Description = "Redeem for any regular espresso beverage.", PointsRequired = 25, RewardValueDisplay = "1 Free Drink", IsActive = true },
-                            new LoyaltyReward { RewardName = "Complimentary Butter Croissant", Description = "Freshly baked pastry reward.", PointsRequired = 15, RewardValueDisplay = "1 Free Pastry", IsActive = true },
-                            new LoyaltyReward { RewardName = "20% Off Next Order", Description = "Loyalty member appreciation discount.", PointsRequired = 40, RewardValueDisplay = "20% OFF", IsActive = true }
-                        );
-                        tenantDb.SaveChanges();
-                    }
+                    tenantDb.Products.AddRange(
+                        new Product { ProductCode = $"{tenant}-ESP01", ProductName = "Caramel Macchiato", Category = "Espresso", UnitPrice = 4.75m, IsActive = true },
+                        new Product { ProductCode = $"{tenant}-CLD02", ProductName = "Vanilla Sweet Cream Cold Brew", Category = "Cold Brew", UnitPrice = 4.50m, IsActive = true },
+                        new Product { ProductCode = $"{tenant}-MTC03", ProductName = "Ceremonial Matcha Latte", Category = "Tea & Matcha", UnitPrice = 5.25m, IsActive = true },
+                        new Product { ProductCode = $"{tenant}-PST04", ProductName = "Butter Croissant", Category = "Pastry", UnitPrice = 3.50m, IsActive = true }
+                    );
+                    tenantDb.SaveChanges();
                 }
-                catch (Exception ex)
+
+                if (!tenantDb.LoyaltyRewards.Any())
                 {
-                    Console.WriteLine($"[DB Init Warning] {tenant}: {ex.Message}");
+                    tenantDb.LoyaltyRewards.AddRange(
+                        new LoyaltyReward { RewardName = "Free Handcrafted Espresso", Description = "Redeem for any regular espresso beverage.", PointsRequired = 25, RewardValueDisplay = "1 Free Drink", IsActive = true },
+                        new LoyaltyReward { RewardName = "Complimentary Butter Croissant", Description = "Freshly baked pastry reward.", PointsRequired = 15, RewardValueDisplay = "1 Free Pastry", IsActive = true },
+                        new LoyaltyReward { RewardName = "20% Off Next Order", Description = "Loyalty member appreciation discount.", PointsRequired = 40, RewardValueDisplay = "20% OFF", IsActive = true }
+                    );
+                    tenantDb.SaveChanges();
                 }
             }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[DB Init Warning] {tenant}: {ex.Message}");
+            }
+        }
+
+        private static void EnsureMasterSubscriptionSchema(MasterCrmDBContext masterDb)
+        {
+            const string subscriptionSchemaSql = @"
+IF OBJECT_ID(N'[dbo].[SubscriptionPlans]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[SubscriptionPlans] (
+        [SubscriptionPlanId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [PlanCode] NVARCHAR(50) NOT NULL,
+        [PlanName] NVARCHAR(120) NOT NULL,
+        [Description] NVARCHAR(500) NOT NULL DEFAULT N'',
+        [MonthlyPrice] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [IsActive] BIT NOT NULL DEFAULT 1,
+        [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+        CONSTRAINT [UQ_SubscriptionPlans_PlanCode] UNIQUE ([PlanCode])
+    );
+END
+
+IF OBJECT_ID(N'[dbo].[SubscriptionPlanFeatures]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[SubscriptionPlanFeatures] (
+        [SubscriptionPlanFeatureId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [SubscriptionPlanId] INT NOT NULL,
+        [FeatureKey] NVARCHAR(60) NOT NULL,
+        [IsEnabled] BIT NOT NULL DEFAULT 1,
+        CONSTRAINT [UQ_SubscriptionPlanFeatures_Plan_Key] UNIQUE ([SubscriptionPlanId], [FeatureKey]),
+        CONSTRAINT [FK_SubscriptionPlanFeatures_Plans] FOREIGN KEY ([SubscriptionPlanId])
+            REFERENCES [dbo].[SubscriptionPlans]([SubscriptionPlanId]) ON DELETE CASCADE
+    );
+END
+
+IF OBJECT_ID(N'[dbo].[TenantSubscriptions]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[TenantSubscriptions] (
+        [TenantSubscriptionId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [TenantCode] NVARCHAR(50) NOT NULL,
+        [SubscriptionPlanId] INT NOT NULL,
+        [Status] NVARCHAR(30) NOT NULL DEFAULT N'Active',
+        [StartDate] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+        [EndDate] DATETIME2 NOT NULL,
+        [UpdatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+        [UpdatedBy] NVARCHAR(100) NOT NULL DEFAULT N'System',
+        CONSTRAINT [UQ_TenantSubscriptions_TenantCode] UNIQUE ([TenantCode]),
+        CONSTRAINT [FK_TenantSubscriptions_Plans] FOREIGN KEY ([SubscriptionPlanId])
+            REFERENCES [dbo].[SubscriptionPlans]([SubscriptionPlanId]) ON DELETE NO ACTION
+    );
+END";
+            masterDb.Database.ExecuteSqlRaw(subscriptionSchemaSql);
+        }
+
+        private static void SeedDefaultSubscriptions(MasterCrmDBContext masterDb)
+        {
+            if (!masterDb.SubscriptionPlans.Any())
+            {
+                var basicPlan = new SubscriptionPlan
+                {
+                    PlanCode = "BASIC",
+                    PlanName = "Basic Core CRM",
+                    Description = "Essential CRM modules: Customers, Purchases, Payments, Products, Support, Loyalty & Promotions.",
+                    MonthlyPrice = 29.00m,
+                    IsActive = true
+                };
+
+                var standardPlan = new SubscriptionPlan
+                {
+                    PlanCode = "STANDARD",
+                    PlanName = "Standard Growth",
+                    Description = "Core CRM plus Business Intelligence Dashboard, Advanced Reports, and Function Rooms.",
+                    MonthlyPrice = 79.00m,
+                    IsActive = true,
+                    Features = new List<SubscriptionPlanFeature>
+                    {
+                        new() { FeatureKey = SubscriptionFeatureKeys.BiAnalytics, IsEnabled = true },
+                        new() { FeatureKey = SubscriptionFeatureKeys.AdvancedReports, IsEnabled = true },
+                        new() { FeatureKey = SubscriptionFeatureKeys.FunctionRooms, IsEnabled = true }
+                    }
+                };
+
+                var enterprisePlan = new SubscriptionPlan
+                {
+                    PlanCode = "ENTERPRISE",
+                    PlanName = "Enterprise Full Suite",
+                    Description = "All Core CRM modules plus BI Analytics, Advanced Reports, Branch Management, Function Rooms, and Cloud Sync.",
+                    MonthlyPrice = 149.00m,
+                    IsActive = true,
+                    Features = SubscriptionFeatureKeys.Catalog
+                        .Select(f => new SubscriptionPlanFeature { FeatureKey = f.Key, IsEnabled = true })
+                        .ToList()
+                };
+
+                masterDb.SubscriptionPlans.AddRange(basicPlan, standardPlan, enterprisePlan);
+                masterDb.SaveChanges();
+            }
+
+            var plansByCode = masterDb.SubscriptionPlans
+                .AsNoTracking()
+                .ToDictionary(p => p.PlanCode, p => p.SubscriptionPlanId, StringComparer.OrdinalIgnoreCase);
+
+            if (plansByCode.Count == 0) return;
+
+            int fallbackPlanId = plansByCode.Values.First();
+            int enterpriseId = plansByCode.GetValueOrDefault("ENTERPRISE", fallbackPlanId);
+            int standardId = plansByCode.GetValueOrDefault("STANDARD", fallbackPlanId);
+            int basicId = plansByCode.GetValueOrDefault("BASIC", fallbackPlanId);
+
+            var existingSubTenants = masterDb.TenantSubscriptions
+                .Select(s => s.TenantCode)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var companies = masterDb.Companies.AsNoTracking().ToList();
+            bool addedAny = false;
+
+            foreach (var company in companies)
+            {
+                if (existingSubTenants.Contains(company.CompanyCode))
+                    continue;
+
+                int defaultPlanId = company.CompanyCode.ToUpperInvariant() switch
+                {
+                    "TENANTA" => enterpriseId,
+                    "TENANTB" => standardId,
+                    _ => basicId
+                };
+
+                masterDb.TenantSubscriptions.Add(new TenantSubscription
+                {
+                    TenantCode = company.CompanyCode,
+                    SubscriptionPlanId = defaultPlanId,
+                    Status = "Active",
+                    StartDate = DateTime.UtcNow.Date,
+                    EndDate = DateTime.UtcNow.Date.AddYears(1),
+                    UpdatedAt = DateTime.UtcNow,
+                    UpdatedBy = "System"
+                });
+                addedAny = true;
+            }
+
+            if (addedAny)
+                masterDb.SaveChanges();
         }
 
         private static void EnsureExtendedSchemaAndBackfill(TenantCrmDbContext db, string tenant)

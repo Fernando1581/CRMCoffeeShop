@@ -16,6 +16,34 @@ namespace CRMCoffeeShop.api.Controllers
             _retentionService = retentionService;
         }
 
+        [HttpGet("manager/retention/customers")]
+        public async Task<IActionResult> GetRetentionCustomers() =>
+            Ok(await _retentionService.GetRetentionCustomersAsync());
+
+        [HttpGet("manager/retention/catalog")]
+        public async Task<IActionResult> GetRetentionCatalog() =>
+            Ok(await _retentionService.GetRetentionCatalogAsync());
+
+        [HttpPost("manager/retention/rewards/issue")]
+        public async Task<IActionResult> IssueReward([FromBody] IssueRewardRequest request)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            try { return Ok(await _retentionService.IssueRewardAsync(request)); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+            catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+        }
+
+        [HttpGet("manager/retention/audit")]
+        public async Task<IActionResult> GetRewardAudit(
+            [FromQuery] string? search = null,
+            [FromQuery] DateTime? fromDate = null,
+            [FromQuery] DateTime? toDate = null,
+            [FromQuery] string? reward = null,
+            [FromQuery] string? issuedBy = null)
+        {
+            return Ok(await _retentionService.GetRewardAuditAsync(search, fromDate, toDate, reward, issuedBy));
+        }
+
         [HttpGet("manager/retention/rewards")]
         public async Task<IActionResult> GetRewards() => Ok(await _retentionService.GetRewardsAsync());
 
@@ -55,6 +83,15 @@ namespace CRMCoffeeShop.api.Controllers
         {
             if (!ModelState.IsValid) return BadRequest(ModelState);
             try { return Ok(await _retentionService.CreateSegmentPromotionAsync(request)); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+            catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+        }
+
+        [HttpPut("manager/retention/promotions/{id:int}")]
+        public async Task<IActionResult> UpdatePromotion(int id, [FromBody] SegmentPromotionRequest request)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            try { return Ok(await _retentionService.UpdateSegmentPromotionAsync(id, request)); }
             catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
             catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
         }

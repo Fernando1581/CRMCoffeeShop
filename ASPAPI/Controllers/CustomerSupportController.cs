@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace CRMCoffeeShop.api.Controllers;
 
 [ApiController]
-public class SupportTicketsController(ISupportTicketService service) : ControllerBase
+public class CustomerSupportController(ISupportTicketService service) : ControllerBase
 {
     [HttpGet("manager/customer-support")]
     public async Task<IActionResult> GetAll([FromQuery] bool archived = false) =>

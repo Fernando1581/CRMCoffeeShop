@@ -29,7 +29,7 @@ public class PurchaseService(ITenantContextProvider tenantProvider) : IPurchaseS
 
     public async Task<List<PurchaseDto>> GetAllAsync(bool includeArchived = false)
     {
-        using var db = tenantProvider.CreateLocalDbContext();
+        using var db = tenantProvider.CreateActiveDbContext();
         var q = Query(db).AsNoTracking();
         q = includeArchived ? q.Where(p => p.IsArchived) : q.Where(p => !p.IsArchived);
         var list = await q.OrderByDescending(p => p.PurchaseDate).ToListAsync();
@@ -38,7 +38,7 @@ public class PurchaseService(ITenantContextProvider tenantProvider) : IPurchaseS
 
     public async Task<PurchaseDto?> GetAsync(int id)
     {
-        using var db = tenantProvider.CreateLocalDbContext();
+        using var db = tenantProvider.CreateActiveDbContext();
         var p = await Query(db).AsNoTracking().FirstOrDefaultAsync(x => x.PurchaseId == id);
         return p is null ? null : ToDto(p);
     }
@@ -48,7 +48,7 @@ public class PurchaseService(ITenantContextProvider tenantProvider) : IPurchaseS
         if (tenantProvider.CurrentRole is not ("Staff" or "Manager" or "Admin" or "Super Admin"))
             throw new UnauthorizedAccessException("Unauthorized role for recording purchases.");
 
-        using var db = tenantProvider.CreateLocalDbContext();
+        using var db = tenantProvider.CreateActiveDbContext();
         var customer = await db.Customers.FirstOrDefaultAsync(c => c.CustomerId == r.CustomerId && !c.IsArchived)
                        ?? throw new InvalidOperationException("Active customer not found.");
 
@@ -155,7 +155,7 @@ public class PurchaseService(ITenantContextProvider tenantProvider) : IPurchaseS
         if (tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
             throw new UnauthorizedAccessException("Only authorized Managers or Admins can edit purchase records.");
 
-        using var db = tenantProvider.CreateLocalDbContext();
+        using var db = tenantProvider.CreateActiveDbContext();
         var purchase = await db.Purchases
             .Include(p => p.PurchaseItems)
             .Include(p => p.Payments)
@@ -255,7 +255,7 @@ public class PurchaseService(ITenantContextProvider tenantProvider) : IPurchaseS
         if (tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
             throw new UnauthorizedAccessException("Only authorized Managers or Admins can archive purchase records.");
 
-        using var db = tenantProvider.CreateLocalDbContext();
+        using var db = tenantProvider.CreateActiveDbContext();
         var p = await db.Purchases.Include(x => x.Customer).Include(x => x.Payments).FirstOrDefaultAsync(x => x.PurchaseId == id);
         if (p is null) return false;
 
@@ -296,7 +296,7 @@ public class PurchaseService(ITenantContextProvider tenantProvider) : IPurchaseS
         if (tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
             throw new UnauthorizedAccessException("Only authorized Managers or Admins can restore archived purchases.");
 
-        using var db = tenantProvider.CreateLocalDbContext();
+        using var db = tenantProvider.CreateActiveDbContext();
         var p = await db.Purchases.Include(x => x.Customer).Include(x => x.Payments).FirstOrDefaultAsync(x => x.PurchaseId == id);
         if (p is null) return false;
 

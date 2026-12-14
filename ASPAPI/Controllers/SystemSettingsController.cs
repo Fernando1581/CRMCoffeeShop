@@ -1,29 +1,26 @@
 ﻿using System;
 using System.Threading.Tasks;
+using CRMCoffeeShop.api.Services;
 using CRMCoffeeShop.domain.entities;
-using CRMCoffeeShop.infrastructure.data;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 
 namespace CRMCoffeeShop.api.Controllers;
 
 [ApiController]
-public class SystemSettingsController(MasterCrmDBContext masterDb) : ControllerBase
+public class SystemSettingsController(ISystemSettingsService settingsService) : ControllerBase
 {
     [HttpGet("system/settings")]
-    public async Task<IActionResult> GetAll() =>
-        Ok(await masterDb.SystemSettings.AsNoTracking().ToListAsync());
+    public async Task<IActionResult> GetAll() => Ok(await settingsService.GetAllAsync());
 
     [HttpPost("system/settings")]
     public async Task<IActionResult> Save([FromBody] SystemSetting setting)
     {
-        var existing = await masterDb.SystemSettings.FindAsync(setting.SystemSettingId);
-        if (existing is null) return NotFound();
-
-        existing.SettingValue = setting.SettingValue;
-        existing.UpdatedAt = DateTime.UtcNow;
-        await masterDb.SaveChangesAsync();
-        return Ok(existing);
+        try
+        {
+            var updated = await settingsService.UpdateValueAsync(setting.SystemSettingId, setting.SettingValue);
+            return updated is null ? NotFound() : Ok(updated);
+        }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
     }
 }
-

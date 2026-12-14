@@ -1,9 +1,8 @@
 ﻿using System;
 using System.Drawing;
 using System.Windows.Forms;
-using CRMCoffeeShop.domain.entities;
 
-namespace ManagerUI.UI
+namespace ManagerUI.UI.Shared
 {
     public static class DialogHelper
     {
@@ -13,11 +12,12 @@ namespace ManagerUI.UI
         public static readonly Color DangerColor = Color.FromArgb(220, 38, 38);
         public static readonly Color SuccessColor = Color.FromArgb(22, 163, 74);
         public static readonly Color TextColor = Color.FromArgb(30, 41, 59);
+        public static readonly Color TextMuted = Color.FromArgb(100, 116, 139);
+        public static readonly Color SidebarTextColor = Color.FromArgb(245, 235, 225);
         public static readonly Font TitleFont = new Font("Segoe UI", 12f, FontStyle.Bold);
         public static readonly Font BodyFont = new Font("Segoe UI", 10f);
         public static readonly Font ButtonFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
 
-        // Item 5: Exact StaffForm dimensions applied across Staff, Manager, Admin, and Super Admin
         public static readonly Size StandardWindowSize = new Size(1250, 820);
 
         public static void ApplyStandardWindowSize(Form form)
@@ -28,7 +28,73 @@ namespace ManagerUI.UI
             form.StartPosition = FormStartPosition.CenterScreen;
         }
 
-        // Item 4: Clean table with subtle, non-distracting row selection highlight
+        public static TableLayoutPanel CreatePageLayout(string title, out Panel toolbar, int toolbarHeight = 48)
+        {
+            var tlp = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3,
+                Padding = new Padding(30, 20, 30, 30)
+            };
+            tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 55));
+            tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, toolbarHeight));
+            tlp.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            tlp.Controls.Add(new Label
+            {
+                Text = title,
+                Font = new Font("Segoe UI", 22f, FontStyle.Bold),
+                ForeColor = TextColor,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            }, 0, 0);
+            toolbar = new Panel { Dock = DockStyle.Fill };
+            tlp.Controls.Add(toolbar, 0, 1);
+            return tlp;
+        }
+
+        public static Button CreateSidebarButton(Panel parent, string text, int yPos, Color sidebarColor, Color accentColor, EventHandler clickEvent, int height = 46)
+        {
+            var btn = new Button
+            {
+                Text = text,
+                Location = new Point(0, yPos),
+                Size = new Size(250, height),
+                FlatStyle = FlatStyle.Flat,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(26, 0, 0, 0),
+                Font = new Font("Segoe UI", 10.5f),
+                ForeColor = SidebarTextColor,
+                BackColor = sidebarColor,
+                Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderSize = 0;
+            btn.Click += (s, e) =>
+            {
+                ActivateSidebarButton(parent, btn, sidebarColor, accentColor);
+                clickEvent(s, e);
+            };
+            parent.Controls.Add(btn);
+            return btn;
+        }
+
+        public static void ActivateSidebarButton(Panel sidebar, Button activeButton, Color sidebarColor, Color accentColor)
+        {
+            foreach (Control c in sidebar.Controls)
+            {
+                if (c is Button b && b.Dock == DockStyle.None)
+                {
+                    b.BackColor = sidebarColor;
+                    b.ForeColor = SidebarTextColor;
+                    b.Font = new Font("Segoe UI", 10.5f, FontStyle.Regular);
+                }
+            }
+            activeButton.BackColor = accentColor;
+            activeButton.ForeColor = Color.White;
+            activeButton.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        }
+
         public static DataGridView CreateCenteredGrid()
         {
             var grid = new DataGridView
@@ -63,8 +129,6 @@ namespace ManagerUI.UI
             grid.DefaultCellStyle.ForeColor = TextColor;
             grid.DefaultCellStyle.BackColor = Color.White;
             grid.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
-
-            // Subtle neutral selection tint instead of harsh blue highlight
             grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(241, 245, 249);
             grid.DefaultCellStyle.SelectionForeColor = TextColor;
             grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(250, 251, 252);
@@ -197,7 +261,6 @@ namespace ManagerUI.UI
             return btn;
         }
 
-        // Item 6: Simple, classic standard alert & confirmation dialogs
         public static void ShowSuccess(string message, string title = "Notice") =>
             MessageBox.Show(message, title, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
@@ -233,43 +296,6 @@ namespace ManagerUI.UI
             modal.Controls.AddRange(new Control[] { lbl, txtReason, btnCancel, btnArchive });
             FitModalHeightToContent(modal);
             return modal.ShowDialog() == DialogResult.OK ? txtReason.Text.Trim() : null;
-        }
-
-        public static void ShowAuditLogDetails(AuditLog log)
-        {
-            using var modal = CreateStandardModal($"Audit Log Details — #{log.AuditLogId}", 520, 390);
-            var txtDetails = new TextBox
-            {
-                Location = new Point(20, 60),
-                Size = new Size(480, 260),
-                Multiline = true,
-                ReadOnly = true,
-                BackColor = Color.White,
-                Font = new Font("Consolas", 9.5f),
-                ScrollBars = ScrollBars.Vertical,
-                Text =
-                    $"Audit Log ID     : #{log.AuditLogId}\r\n" +
-                    $"Date & Time      : {log.PerformedAt.ToLocalTime():MMMM dd, yyyy hh:mm:ss tt}\r\n" +
-                    $"Tenant           : {(string.IsNullOrWhiteSpace(log.TenantCode) ? "Master / Global" : log.TenantCode)}\r\n" +
-                    $"Performed By     : {log.PerformedBy} ({log.ActorRole})\r\n" +
-                    $"Action Performed : {log.Action}\r\n" +
-                    $"Affected Entity  : {log.EntityType} (Record ID: {log.EntityId})\r\n" +
-                    $"Record Name      : {log.EntityName}\r\n" +
-                    $"Audit Reason     : {log.Reason}\r\n" +
-                    $"------------------------------------------------------------\r\n" +
-                    $"Previous Values  : {log.PreviousValues ?? "N/A"}\r\n" +
-                    $"Updated Values   : {log.UpdatedValues ?? "N/A"}"
-            };
-
-            var btnClose = CreatePrimaryButton("Close", 120, 36);
-            btnClose.Location = new Point(380, 332);
-            btnClose.Click += (_, _) => modal.DialogResult = DialogResult.OK;
-
-            modal.Controls.AddRange(new Control[] { txtDetails, btnClose });
-            modal.AcceptButton = btnClose;
-            modal.CancelButton = btnClose;
-            FitModalHeightToContent(modal);
-            modal.ShowDialog();
         }
     }
 }
