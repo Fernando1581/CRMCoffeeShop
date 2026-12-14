@@ -1,0 +1,3508 @@
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\Class1.cs
+================================================================================
+namespace CRMCoffeeShop.Infrastructure
+{
+    public class Class1
+    {
+
+    }
+}
+
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\CRMCoffeeShop.infrastructure.csproj
+================================================================================
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.14" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.14">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.14" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="10.0.14">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CRMCoffeeShop.Domain\CRMCoffeeShop.domain.csproj" />
+  </ItemGroup>
+
+</Project>
+
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\data\DatabaseInitializer.cs
+================================================================================
+using System;
+using System.Linq;
+using CRMCoffeeShop.domain.entities;
+using CRMCoffeeShop.infrastructure.security;
+using Microsoft.EntityFrameworkCore;
+
+namespace CRMCoffeeShop.infrastructure.data
+{
+    public static class DatabaseInitializer
+    {
+        public static void InitializeAll(MasterCrmDBContext masterDb, ITenantContextProvider tenantProvider)
+        {
+            if (masterDb.Database.GetPendingMigrations().Any())
+                masterDb.Database.Migrate();
+            else
+                masterDb.Database.EnsureCreated();
+
+            if (!masterDb.Companies.Any())
+            {
+                masterDb.Companies.AddRange(
+                    new Company { CompanyCode = "TenantA", CompanyName = "Kopi & Co - Downtown Flagship (Tenant A)", IsActive = true },
+                    new Company { CompanyCode = "TenantB", CompanyName = "Kopi & Co - Uptown Roastery (Tenant B)", IsActive = true },
+                    new Company { CompanyCode = "TenantC", CompanyName = "Kopi & Co - Seaside Express (Tenant C)", IsActive = true }
+                );
+                masterDb.SaveChanges();
+            }
+
+            if (!masterDb.SystemSettings.Any())
+            {
+                masterDb.SystemSettings.AddRange(
+                    new SystemSetting { SettingKey = "InactiveDaysThreshold", SettingValue = "30", Description = "Days without purchase before customer is classified as Inactive" },
+                    new SystemSetting { SettingKey = "HighValueSpendThreshold", SettingValue = "50", Description = "Minimum cumulative spend to qualify as High-Value customer" },
+                    new SystemSetting { SettingKey = "HighValueMinPurchases", SettingValue = "5", Description = "Minimum purchases to qualify as High-Value customer" },
+                    new SystemSetting { SettingKey = "PointsPerCurrencyUnit", SettingValue = "1", Description = "Loyalty points earned per currency unit spent" }
+                );
+                masterDb.SaveChanges();
+            }
+
+            if (!masterDb.AppUsers.Any())
+            {
+                masterDb.AppUsers.AddRange(
+                    new AppUser { Username = "superadmin", FullName = "System Owner", PasswordHash = PasswordHasher.HashPassword("Admin@123"), Role = "Super Admin", TenantCode = "ALL", IsActive = true },
+                    new AppUser { Username = "admin_a", FullName = "Admin Tenant A", PasswordHash = PasswordHasher.HashPassword("Admin@123"), Role = "Admin", TenantCode = "TenantA", IsActive = true },
+                    new AppUser { Username = "admin_b", FullName = "Admin Tenant B", PasswordHash = PasswordHasher.HashPassword("Admin@123"), Role = "Admin", TenantCode = "TenantB", IsActive = true },
+                    new AppUser { Username = "admin_c", FullName = "Admin Tenant C", PasswordHash = PasswordHasher.HashPassword("Admin@123"), Role = "Admin", TenantCode = "TenantC", IsActive = true },
+                    new AppUser { Username = "manager_a", FullName = "Manager Tenant A", PasswordHash = PasswordHasher.HashPassword("Manager@123"), Role = "Manager", TenantCode = "TenantA", IsActive = true },
+                    new AppUser { Username = "staff_a", FullName = "Staff Tenant A", PasswordHash = PasswordHasher.HashPassword("Staff@123"), Role = "Staff", TenantCode = "TenantA", IsActive = true },
+                    new AppUser { Username = "manager_b", FullName = "Manager Tenant B", PasswordHash = PasswordHasher.HashPassword("Manager@123"), Role = "Manager", TenantCode = "TenantB", IsActive = true },
+                    new AppUser { Username = "staff_b", FullName = "Staff Tenant B", PasswordHash = PasswordHasher.HashPassword("Staff@123"), Role = "Staff", TenantCode = "TenantB", IsActive = true },
+                    new AppUser { Username = "manager_c", FullName = "Manager Tenant C", PasswordHash = PasswordHasher.HashPassword("Manager@123"), Role = "Manager", TenantCode = "TenantC", IsActive = true },
+                    new AppUser { Username = "staff_c", FullName = "Staff Tenant C", PasswordHash = PasswordHasher.HashPassword("Staff@123"), Role = "Staff", TenantCode = "TenantC", IsActive = true }
+                );
+                masterDb.SaveChanges();
+            }
+
+            foreach (var tenant in new[] { "TenantA", "TenantB", "TenantC" })
+            {
+                try
+                {
+                    using var tenantDb = tenantProvider.CreateLocalSqlDbContext(tenant);
+                    if (tenantDb.Database.GetPendingMigrations().Any())
+                        tenantDb.Database.Migrate();
+                    else
+                        tenantDb.Database.EnsureCreated();
+
+                    EnsureExtendedSchemaAndBackfill(tenantDb, tenant);
+
+                    if (!tenantDb.Products.Any())
+                    {
+                        tenantDb.Products.AddRange(
+                            new Product { ProductCode = $"{tenant}-ESP01", ProductName = "Caramel Macchiato", Category = "Espresso", UnitPrice = 4.75m, IsActive = true },
+                            new Product { ProductCode = $"{tenant}-CLD02", ProductName = "Vanilla Sweet Cream Cold Brew", Category = "Cold Brew", UnitPrice = 4.50m, IsActive = true },
+                            new Product { ProductCode = $"{tenant}-MTC03", ProductName = "Ceremonial Matcha Latte", Category = "Tea & Matcha", UnitPrice = 5.25m, IsActive = true },
+                            new Product { ProductCode = $"{tenant}-PST04", ProductName = "Butter Croissant", Category = "Pastry", UnitPrice = 3.50m, IsActive = true }
+                        );
+                        tenantDb.SaveChanges();
+                    }
+
+                    if (!tenantDb.LoyaltyRewards.Any())
+                    {
+                        tenantDb.LoyaltyRewards.AddRange(
+                            new LoyaltyReward { RewardName = "Free Handcrafted Espresso", Description = "Redeem for any regular espresso beverage.", PointsRequired = 25, RewardValueDisplay = "1 Free Drink", IsActive = true },
+                            new LoyaltyReward { RewardName = "Complimentary Butter Croissant", Description = "Freshly baked pastry reward.", PointsRequired = 15, RewardValueDisplay = "1 Free Pastry", IsActive = true },
+                            new LoyaltyReward { RewardName = "20% Off Next Order", Description = "Loyalty member appreciation discount.", PointsRequired = 40, RewardValueDisplay = "20% OFF", IsActive = true }
+                        );
+                        tenantDb.SaveChanges();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[DB Init Warning] {tenant}: {ex.Message}");
+                }
+            }
+        }
+
+        private static void EnsureExtendedSchemaAndBackfill(TenantCrmDbContext db, string tenant)
+        {
+            const string schemaSql = @"
+IF OBJECT_ID(N'[dbo].[Payments]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[Payments] (
+        [PaymentId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [TransactionId] NVARCHAR(60) NOT NULL,
+        [PurchaseId] INT NOT NULL,
+        [CustomerId] INT NOT NULL,
+        [AmountPaid] DECIMAL(18,2) NOT NULL,
+        [PaymentMethod] NVARCHAR(50) NOT NULL,
+        [PaymentDate] DATETIME2 NOT NULL,
+        [Status] NVARCHAR(30) NOT NULL DEFAULT N'Completed',
+        [Notes] NVARCHAR(500) NULL,
+        [RecordedBy] NVARCHAR(100) NOT NULL DEFAULT N'System',
+        [LastModifiedBy] NVARCHAR(100) NULL,
+        [LastModifiedAt] DATETIME2 NULL,
+        [LastActionReason] NVARCHAR(500) NULL,
+        [SyncId] UNIQUEIDENTIFIER NOT NULL,
+        [UpdatedAt] DATETIME2 NOT NULL,
+        [IsSynced] BIT NOT NULL DEFAULT 0,
+        CONSTRAINT [UQ_Payments_TransactionId] UNIQUE ([TransactionId]),
+        CONSTRAINT [UQ_Payments_SyncId] UNIQUE ([SyncId]),
+        CONSTRAINT [FK_Payments_Purchases_PurchaseId] FOREIGN KEY ([PurchaseId]) REFERENCES [dbo].[Purchases]([PurchaseId]) ON DELETE NO ACTION,
+        CONSTRAINT [FK_Payments_Customers_CustomerId] FOREIGN KEY ([CustomerId]) REFERENCES [dbo].[Customers]([CustomerId]) ON DELETE NO ACTION
+    );
+END
+
+IF COL_LENGTH('dbo.Promotions', 'Description') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [Description] NVARCHAR(500) NOT NULL DEFAULT N'';
+IF COL_LENGTH('dbo.Promotions', 'TargetSegment') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [TargetSegment] NVARCHAR(50) NOT NULL DEFAULT N'All';
+IF COL_LENGTH('dbo.Promotions', 'StartDate') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [StartDate] DATETIME2 NOT NULL DEFAULT GETUTCDATE();
+IF COL_LENGTH('dbo.Promotions', 'EndDate') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [EndDate] DATETIME2 NOT NULL DEFAULT DATEADD(day, 30, GETUTCDATE());
+
+IF OBJECT_ID(N'[dbo].[LoyaltyRewards]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[LoyaltyRewards] (
+        [LoyaltyRewardId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [RewardName] NVARCHAR(200) NOT NULL,
+        [Description] NVARCHAR(500) NOT NULL DEFAULT N'',
+        [PointsRequired] INT NOT NULL,
+        [RewardValueDisplay] NVARCHAR(100) NOT NULL DEFAULT N'',
+        [IsActive] BIT NOT NULL DEFAULT 1,
+        [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+        [SyncId] UNIQUEIDENTIFIER NOT NULL,
+        [UpdatedAt] DATETIME2 NOT NULL,
+        [IsSynced] BIT NOT NULL DEFAULT 0
+    );
+END
+
+IF OBJECT_ID(N'[dbo].[RewardRedemptions]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[RewardRedemptions] (
+        [RewardRedemptionId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [CustomerId] INT NOT NULL,
+        [LoyaltyRewardId] INT NOT NULL,
+        [RewardName] NVARCHAR(200) NOT NULL,
+        [PointsUsed] INT NOT NULL,
+        [RedeemedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+        [RedeemedBy] NVARCHAR(100) NOT NULL DEFAULT N'System',
+        [SyncId] UNIQUEIDENTIFIER NOT NULL,
+        [UpdatedAt] DATETIME2 NOT NULL,
+        [IsSynced] BIT NOT NULL DEFAULT 0,
+        CONSTRAINT [FK_RewardRedemptions_Customers] FOREIGN KEY ([CustomerId]) REFERENCES [dbo].[Customers]([CustomerId]) ON DELETE NO ACTION,
+        CONSTRAINT [FK_RewardRedemptions_LoyaltyRewards] FOREIGN KEY ([LoyaltyRewardId]) REFERENCES [dbo].[LoyaltyRewards]([LoyaltyRewardId]) ON DELETE NO ACTION
+    );
+END
+
+IF OBJECT_ID(N'[dbo].[PromotionAssignments]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[PromotionAssignments] (
+        [PromotionAssignmentId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [PromotionId] INT NOT NULL,
+        [CustomerId] INT NOT NULL,
+        [AssignedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+        [AssignedBy] NVARCHAR(100) NOT NULL DEFAULT N'System',
+        [HasPurchasedAfter] BIT NOT NULL DEFAULT 0,
+        [ResultingPurchaseId] INT NULL,
+        [ResultingPurchaseDate] DATETIME2 NULL,
+        [SyncId] UNIQUEIDENTIFIER NOT NULL,
+        [UpdatedAt] DATETIME2 NOT NULL,
+        [IsSynced] BIT NOT NULL DEFAULT 0,
+        CONSTRAINT [FK_PromotionAssignments_Promotions] FOREIGN KEY ([PromotionId]) REFERENCES [dbo].[Promotions]([PromotionId]) ON DELETE CASCADE,
+        CONSTRAINT [FK_PromotionAssignments_Customers] FOREIGN KEY ([CustomerId]) REFERENCES [dbo].[Customers]([CustomerId]) ON DELETE NO ACTION
+    );
+END
+
+IF OBJECT_ID(N'[dbo].[BiActionRecords]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[BiActionRecords] (
+        [BiActionRecordId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [ActionKey] NVARCHAR(100) NOT NULL,
+        [Status] NVARCHAR(30) NOT NULL DEFAULT N'Pending',
+        [UpdatedBy] NVARCHAR(100) NOT NULL DEFAULT N'System',
+        [SyncId] UNIQUEIDENTIFIER NOT NULL,
+        [UpdatedAt] DATETIME2 NOT NULL,
+        [IsSynced] BIT NOT NULL DEFAULT 0,
+        CONSTRAINT [UQ_BiActionRecords_ActionKey] UNIQUE ([ActionKey])
+    );
+END";
+            db.Database.ExecuteSqlRaw(schemaSql);
+
+            var unlinkedPurchases = db.Purchases
+                .Where(p => !db.Payments.Any(pay => pay.PurchaseId == p.PurchaseId))
+                .ToList();
+
+            if (unlinkedPurchases.Count > 0)
+            {
+                foreach (var p in unlinkedPurchases)
+                {
+                    db.Payments.Add(new Payment
+                    {
+                        TransactionId = $"TXN-{tenant.ToUpperInvariant()}-{p.PurchaseDate:yyyyMMdd}-{p.PurchaseId:D4}",
+                        PurchaseId = p.PurchaseId,
+                        CustomerId = p.CustomerId,
+                        AmountPaid = p.TotalAmount,
+                        PaymentMethod = string.IsNullOrWhiteSpace(p.PaymentMethod) ? "Cash" : p.PaymentMethod,
+                        PaymentDate = p.PurchaseDate,
+                        Status = p.IsArchived ? "Voided" : "Completed",
+                        Notes = "Recorded via Purchase Checkout",
+                        RecordedBy = "System",
+                        LastActionReason = p.IsArchived ? p.ArchiveReason : null,
+                        UpdatedAt = DateTime.UtcNow,
+                        IsSynced = false
+                    });
+                }
+                db.SaveChanges();
+            }
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\data\MasterCrmDBContext.cs
+================================================================================
+using Microsoft.EntityFrameworkCore;
+using CRMCoffeeShop.domain.entities;
+
+namespace CRMCoffeeShop.infrastructure.data
+{
+    public class MasterCrmDBContext : DbContext
+    {
+        private const string FallbackLocalMasterConnection =
+            "Server=(localdb)\\MSSQLLocalDB;Database=KopiCo_Master;Trusted_Connection=True;TrustServerCertificate=True;";
+
+        public MasterCrmDBContext() { }
+
+        public MasterCrmDBContext(DbContextOptions<MasterCrmDBContext> options)
+            : base(options)
+        {
+        }
+
+        public DbSet<Company> Companies { get; set; } = null!;
+        public DbSet<CompanyDatabase> CompanyDatabases { get; set; } = null!;
+        public DbSet<AppUser> AppUsers { get; set; } = null!;
+        public DbSet<SystemSetting> SystemSettings { get; set; } = null!;
+        public DbSet<AuditLog> AuditLogs { get; set; } = null!;
+
+        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+        {
+            if (!optionsBuilder.IsConfigured)
+            {
+                optionsBuilder.UseSqlServer(FallbackLocalMasterConnection);
+            }
+        }
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+
+            modelBuilder.Entity<Company>(entity =>
+            {
+                entity.HasKey(e => e.CompanyId);
+                entity.HasIndex(e => e.CompanyCode).IsUnique();
+                entity.Property(e => e.CompanyCode).HasMaxLength(50).IsRequired();
+                entity.Property(e => e.CompanyName).HasMaxLength(150).IsRequired();
+            });
+
+            modelBuilder.Entity<AppUser>(entity =>
+            {
+                entity.HasKey(e => e.AppUserId);
+                entity.HasIndex(e => e.Username).IsUnique();
+                entity.Property(e => e.Username).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.FullName).HasMaxLength(150).IsRequired();
+                entity.Property(e => e.Role).HasMaxLength(50).IsRequired();
+
+                entity.Property(e => e.TenantCode).HasMaxLength(50).IsRequired(false);
+            });
+
+            modelBuilder.Entity<SystemSetting>(entity =>
+            {
+                entity.HasKey(e => e.SystemSettingId);
+                entity.HasIndex(e => e.SettingKey).IsUnique();
+                entity.Property(e => e.SettingKey).HasMaxLength(100).IsRequired();
+            });
+
+            modelBuilder.Entity<AuditLog>(entity =>
+            {
+                entity.HasKey(e => e.AuditLogId);
+                entity.Property(e => e.TenantCode).HasMaxLength(50).IsRequired(false);
+            });
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\data\TenantCrmDbContext.cs
+================================================================================
+using CRMCoffeeShop.domain.entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace CRMCoffeeShop.infrastructure.data
+{
+    public class TenantCrmDbContext : DbContext
+    {
+        public TenantCrmDbContext(DbContextOptions<TenantCrmDbContext> options) : base(options) { }
+
+        public DbSet<Product> Products => Set<Product>();
+        public DbSet<Customer> Customers => Set<Customer>();
+        public DbSet<Purchase> Purchases => Set<Purchase>();
+        public DbSet<PurchaseItem> PurchaseItems => Set<PurchaseItem>();
+        public DbSet<Payment> Payments => Set<Payment>();
+        public DbSet<CustomerSupport> CustomerSupports => Set<CustomerSupport>();
+        public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+        public DbSet<Promotion> Promotions => Set<Promotion>();
+        public DbSet<PromotionAssignment> PromotionAssignments => Set<PromotionAssignment>();
+        public DbSet<LoyaltyReward> LoyaltyRewards => Set<LoyaltyReward>();
+        public DbSet<RewardRedemption> RewardRedemptions => Set<RewardRedemption>();
+        public DbSet<BiActionRecord> BiActionRecords => Set<BiActionRecord>();
+        public DbSet<FunctionRoom> FunctionRooms => Set<FunctionRoom>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+
+            modelBuilder.Entity<Customer>(entity =>
+            {
+                entity.HasKey(x => x.CustomerId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.ArchiveReason).HasMaxLength(500);
+            });
+
+            modelBuilder.Entity<Product>(entity =>
+            {
+                entity.HasKey(x => x.ProductId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.ProductCode).HasMaxLength(50).IsRequired();
+                entity.Property(x => x.ProductName).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.UnitPrice).HasPrecision(18, 2);
+                entity.Property(x => x.ArchiveReason).HasMaxLength(500);
+                entity.HasIndex(x => x.ProductCode).IsUnique();
+            });
+
+            modelBuilder.Entity<Purchase>(entity =>
+            {
+                entity.HasKey(x => x.PurchaseId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
+                entity.Property(x => x.ArchiveReason).HasMaxLength(500);
+                entity.HasOne(x => x.Customer)
+                      .WithMany(x => x.Purchases)
+                      .HasForeignKey(x => x.CustomerId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<PurchaseItem>(entity =>
+            {
+                entity.HasKey(x => x.PurchaseItemId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.UnitPrice).HasPrecision(18, 2);
+                entity.Property(x => x.SubTotal).HasPrecision(18, 2);
+                entity.HasOne(x => x.Purchase)
+                      .WithMany(x => x.PurchaseItems)
+                      .HasForeignKey(x => x.PurchaseId)
+                      .OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne(x => x.Product)
+                      .WithMany()
+                      .HasForeignKey(x => x.ProductId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<Payment>(entity =>
+            {
+                entity.HasKey(x => x.PaymentId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.HasIndex(x => x.TransactionId).IsUnique();
+                entity.Property(x => x.TransactionId).HasMaxLength(60).IsRequired();
+                entity.Property(x => x.AmountPaid).HasPrecision(18, 2);
+                entity.Property(x => x.PaymentMethod).HasMaxLength(50).IsRequired();
+                entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
+                entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.Property(x => x.RecordedBy).HasMaxLength(100).IsRequired();
+                entity.Property(x => x.LastModifiedBy).HasMaxLength(100);
+                entity.Property(x => x.LastActionReason).HasMaxLength(500);
+
+                entity.HasOne(x => x.Purchase)
+                      .WithMany(x => x.Payments)
+                      .HasForeignKey(x => x.PurchaseId)
+                      .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(x => x.Customer)
+                      .WithMany(x => x.Payments)
+                      .HasForeignKey(x => x.CustomerId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<CustomerSupport>(entity =>
+            {
+                entity.HasKey(x => x.CustomerSupportId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.ArchiveReason).HasMaxLength(500);
+            });
+
+            modelBuilder.Entity<AuditLog>(entity =>
+            {
+                entity.HasKey(x => x.AuditLogId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.EntityType).HasMaxLength(50).IsRequired();
+                entity.Property(x => x.EntityName).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.Action).HasMaxLength(30).IsRequired();
+                entity.Property(x => x.Reason).HasMaxLength(500).IsRequired();
+                entity.Property(x => x.PerformedBy).HasMaxLength(100).IsRequired();
+                entity.HasIndex(x => x.PerformedAt);
+            });
+
+            modelBuilder.Entity<Promotion>(entity =>
+            {
+                entity.HasKey(x => x.PromotionId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.PromoName).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.Description).HasMaxLength(500);
+                entity.Property(x => x.DiscountDisplay).HasMaxLength(100);
+                entity.Property(x => x.DiscountPercent).HasPrecision(18, 2);
+                entity.Property(x => x.TargetSegment).HasMaxLength(50);
+            });
+
+            modelBuilder.Entity<PromotionAssignment>(entity =>
+            {
+                entity.HasKey(x => x.PromotionAssignmentId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.HasIndex(x => new { x.PromotionId, x.CustomerId }).IsUnique();
+                entity.HasOne(x => x.Promotion)
+                      .WithMany(x => x.Assignments)
+                      .HasForeignKey(x => x.PromotionId)
+                      .OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne(x => x.Customer)
+                      .WithMany()
+                      .HasForeignKey(x => x.CustomerId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<LoyaltyReward>(entity =>
+            {
+                entity.HasKey(x => x.LoyaltyRewardId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.RewardName).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.Description).HasMaxLength(500);
+                entity.Property(x => x.RewardValueDisplay).HasMaxLength(100);
+            });
+
+            modelBuilder.Entity<RewardRedemption>(entity =>
+            {
+                entity.HasKey(x => x.RewardRedemptionId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.RewardName).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.RedeemedBy).HasMaxLength(100);
+                entity.HasOne(x => x.Customer)
+                      .WithMany()
+                      .HasForeignKey(x => x.CustomerId)
+                      .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(x => x.LoyaltyReward)
+                      .WithMany()
+                      .HasForeignKey(x => x.LoyaltyRewardId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<BiActionRecord>(entity =>
+            {
+                entity.HasKey(x => x.BiActionRecordId);
+                entity.HasIndex(x => x.ActionKey).IsUnique();
+                entity.Property(x => x.ActionKey).HasMaxLength(100).IsRequired();
+                entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
+            });
+
+            modelBuilder.Entity<FunctionRoom>(entity =>
+            {
+                entity.HasKey(x => x.FunctionRoomId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+            });
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\data\TenantCrmDbContextFactory.cs
+================================================================================
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Design;
+
+namespace CRMCoffeeShop.infrastructure.data
+{
+    public class TenantCrmDbContextFactory : IDesignTimeDbContextFactory<TenantCrmDbContext>
+    {
+        public TenantCrmDbContext CreateDbContext(string[] args)
+        {
+            var optionsBuilder = new DbContextOptionsBuilder<TenantCrmDbContext>();
+            optionsBuilder.UseSqlServer(
+                "Server=(localdb)\\MSSQLLocalDB;Database=KopiCo_TenantA;Trusted_Connection=True;TrustServerCertificate=True;");
+
+            return new TenantCrmDbContext(optionsBuilder.Options);
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\data\TenantDbContextFactory.cs
+================================================================================
+using System;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
+
+namespace CRMCoffeeShop.infrastructure.data
+{
+    public interface ITenantContextProvider
+    {
+        string CurrentTenant { get; set; }
+        string CurrentActor { get; set; }
+        string CurrentRole { get; set; }
+        bool IsAuthenticated { get; set; }
+
+        TenantCrmDbContext CreateActiveDbContext(string? tenantOverride = null);
+        TenantCrmDbContext CreateLocalSqlDbContext(string? tenantOverride = null);
+        TenantCrmDbContext CreateMonsterAspDbContext(string? tenantOverride = null);
+
+        TenantCrmDbContext CreateActiveDbContext(string? tenantOverride = null);
+        TenantCrmDbContext CreateCloudDbContext(string? tenantOverride = null);
+    }
+
+    public class TenantContextProvider : ITenantContextProvider
+    {
+        private readonly IConfiguration _config;
+
+        public string CurrentTenant { get; set; } = string.Empty;
+        public string CurrentActor { get; set; } = "System";
+        public string CurrentRole { get; set; } = string.Empty;
+        public bool IsAuthenticated { get; set; } = false;
+
+        public TenantContextProvider(IConfiguration config)
+        {
+            _config = config;
+        }
+
+        public static string NormalizeTenant(string? tenant)
+        {
+            if (string.IsNullOrWhiteSpace(tenant))
+                throw new UnauthorizedAccessException("Tenant assignment is missing.");
+
+            return tenant.Replace(" ", "").Trim().ToUpperInvariant() switch
+            {
+                "TENANTA" => "TenantA",
+                "TENANTB" => "TenantB",
+                "TENANTC" => "TenantC",
+                _ => throw new UnauthorizedAccessException($"Unrecognized tenant '{tenant}'.")
+            };
+        }
+
+        public TenantCrmDbContext CreateActiveDbContext(string? tenantOverride = null)
+        {
+            var mode = _config["DatabaseSettings:ActiveMode"] ?? "Local";
+            return mode.Equals("Cloud", StringComparison.OrdinalIgnoreCase)
+                ? CreateMonsterAspDbContext(tenantOverride)
+                : CreateLocalSqlDbContext(tenantOverride);
+        }
+
+        public TenantCrmDbContext CreateLocalSqlDbContext(string? tenantOverride = null)
+        {
+            var tenant = NormalizeTenant(tenantOverride ?? CurrentTenant);
+            var connStr = _config.GetConnectionString($"Local_{tenant}");
+            if (string.IsNullOrWhiteSpace(connStr))
+                throw new InvalidOperationException($"Connection string 'Local_{tenant}' is not configured.");
+
+            var options = new DbContextOptionsBuilder<TenantCrmDbContext>()
+                .UseSqlServer(connStr)
+                .ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning))
+                .Options;
+            return new TenantCrmDbContext(options);
+        }
+
+        public TenantCrmDbContext CreateMonsterAspDbContext(string? tenantOverride = null)
+        {
+            var tenant = NormalizeTenant(tenantOverride ?? CurrentTenant);
+            var connStr = _config[$"CloudBackupConnections:{tenant}"]
+                          ?? _config.GetConnectionString($"MonsterAsp_{tenant}");
+
+            if (string.IsNullOrWhiteSpace(connStr))
+                throw new InvalidOperationException($"MonsterASP connection string 'CloudBackupConnections:{tenant}' is missing in configuration.");
+
+            var options = new DbContextOptionsBuilder<TenantCrmDbContext>()
+                .UseSqlServer(connStr, sqlOptions =>
+                {
+                    sqlOptions.EnableRetryOnFailure(
+                        maxRetryCount: 3,
+                        maxRetryDelay: TimeSpan.FromSeconds(5),
+                        errorNumbersToAdd: null);
+                })
+                .ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning))
+                .Options;
+            return new TenantCrmDbContext(options);
+        }
+
+        public TenantCrmDbContext CreateActiveDbContext(string? tenantOverride = null) =>
+            CreateActiveDbContext(tenantOverride);
+
+        public TenantCrmDbContext CreateCloudDbContext(string? tenantOverride = null) =>
+            CreateMonsterAspDbContext(tenantOverride);
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\Migrations\20261113044935_InitialMasterCrm.cs
+================================================================================
+using System;
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace CRMCoffeeShop.infrastructure.Migrations
+{
+    /// <inheritdoc />
+    public partial class InitialMasterCrm : Migration
+    {
+        /// <inheritdoc />
+        protected override void Up(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.CreateTable(
+                name: "AspNetRoles",
+                columns: table => new
+                {
+                    Id = table.Column<string>(type: "nvarchar(450)", nullable: false),
+                    Name = table.Column<string>(type: "nvarchar(256)", maxLength: 256, nullable: true),
+                    NormalizedName = table.Column<string>(type: "nvarchar(256)", maxLength: 256, nullable: true),
+                    ConcurrencyStamp = table.Column<string>(type: "nvarchar(max)", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_AspNetRoles", x => x.Id);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "AspNetUsers",
+                columns: table => new
+                {
+                    Id = table.Column<string>(type: "nvarchar(450)", nullable: false),
+                    UserName = table.Column<string>(type: "nvarchar(256)", maxLength: 256, nullable: true),
+                    NormalizedUserName = table.Column<string>(type: "nvarchar(256)", maxLength: 256, nullable: true),
+                    Email = table.Column<string>(type: "nvarchar(256)", maxLength: 256, nullable: true),
+                    NormalizedEmail = table.Column<string>(type: "nvarchar(256)", maxLength: 256, nullable: true),
+                    EmailConfirmed = table.Column<bool>(type: "bit", nullable: false),
+                    PasswordHash = table.Column<string>(type: "nvarchar(max)", nullable: true),
+                    SecurityStamp = table.Column<string>(type: "nvarchar(max)", nullable: true),
+                    ConcurrencyStamp = table.Column<string>(type: "nvarchar(max)", nullable: true),
+                    PhoneNumber = table.Column<string>(type: "nvarchar(max)", nullable: true),
+                    PhoneNumberConfirmed = table.Column<bool>(type: "bit", nullable: false),
+                    TwoFactorEnabled = table.Column<bool>(type: "bit", nullable: false),
+                    LockoutEnd = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true),
+                    LockoutEnabled = table.Column<bool>(type: "bit", nullable: false),
+                    AccessFailedCount = table.Column<int>(type: "int", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_AspNetUsers", x => x.Id);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "Companies",
+                columns: table => new
+                {
+                    CompanyId = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    CompanyCode = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
+                    CompanyName = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
+                    IsActive = table.Column<bool>(type: "bit", nullable: false),
+                    CreatedAt = table.Column<DateTime>(type: "datetime2", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_Companies", x => x.CompanyId);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "AspNetRoleClaims",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    RoleId = table.Column<string>(type: "nvarchar(450)", nullable: false),
+                    ClaimType = table.Column<string>(type: "nvarchar(max)", nullable: true),
+                    ClaimValue = table.Column<string>(type: "nvarchar(max)", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_AspNetRoleClaims", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_AspNetRoleClaims_AspNetRoles_RoleId",
+                        column: x => x.RoleId,
+                        principalTable: "AspNetRoles",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "AspNetUserClaims",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    UserId = table.Column<string>(type: "nvarchar(450)", nullable: false),
+                    ClaimType = table.Column<string>(type: "nvarchar(max)", nullable: true),
+                    ClaimValue = table.Column<string>(type: "nvarchar(max)", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_AspNetUserClaims", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_AspNetUserClaims_AspNetUsers_UserId",
+                        column: x => x.UserId,
+                        principalTable: "AspNetUsers",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "AspNetUserLogins",
+                columns: table => new
+                {
+                    LoginProvider = table.Column<string>(type: "nvarchar(450)", nullable: false),
+                    ProviderKey = table.Column<string>(type: "nvarchar(450)", nullable: false),
+                    ProviderDisplayName = table.Column<string>(type: "nvarchar(max)", nullable: true),
+                    UserId = table.Column<string>(type: "nvarchar(450)", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_AspNetUserLogins", x => new { x.LoginProvider, x.ProviderKey });
+                    table.ForeignKey(
+                        name: "FK_AspNetUserLogins_AspNetUsers_UserId",
+                        column: x => x.UserId,
+                        principalTable: "AspNetUsers",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "AspNetUserRoles",
+                columns: table => new
+                {
+                    UserId = table.Column<string>(type: "nvarchar(450)", nullable: false),
+                    RoleId = table.Column<string>(type: "nvarchar(450)", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_AspNetUserRoles", x => new { x.UserId, x.RoleId });
+                    table.ForeignKey(
+                        name: "FK_AspNetUserRoles_AspNetRoles_RoleId",
+                        column: x => x.RoleId,
+                        principalTable: "AspNetRoles",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "FK_AspNetUserRoles_AspNetUsers_UserId",
+                        column: x => x.UserId,
+                        principalTable: "AspNetUsers",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "AspNetUserTokens",
+                columns: table => new
+                {
+                    UserId = table.Column<string>(type: "nvarchar(450)", nullable: false),
+                    LoginProvider = table.Column<string>(type: "nvarchar(450)", nullable: false),
+                    Name = table.Column<string>(type: "nvarchar(450)", nullable: false),
+                    Value = table.Column<string>(type: "nvarchar(max)", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_AspNetUserTokens", x => new { x.UserId, x.LoginProvider, x.Name });
+                    table.ForeignKey(
+                        name: "FK_AspNetUserTokens_AspNetUsers_UserId",
+                        column: x => x.UserId,
+                        principalTable: "AspNetUsers",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "CompanyDatabases",
+                columns: table => new
+                {
+                    CompanyDatabaseId = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    CompanyId = table.Column<int>(type: "int", nullable: false),
+                    ServerName = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
+                    DatabaseName = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+                    IsActive = table.Column<bool>(type: "bit", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_CompanyDatabases", x => x.CompanyDatabaseId);
+                    table.ForeignKey(
+                        name: "FK_CompanyDatabases_Companies_CompanyId",
+                        column: x => x.CompanyId,
+                        principalTable: "Companies",
+                        principalColumn: "CompanyId",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_AspNetRoleClaims_RoleId",
+                table: "AspNetRoleClaims",
+                column: "RoleId");
+
+            migrationBuilder.CreateIndex(
+                name: "RoleNameIndex",
+                table: "AspNetRoles",
+                column: "NormalizedName",
+                unique: true,
+                filter: "[NormalizedName] IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_AspNetUserClaims_UserId",
+                table: "AspNetUserClaims",
+                column: "UserId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_AspNetUserLogins_UserId",
+                table: "AspNetUserLogins",
+                column: "UserId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_AspNetUserRoles_RoleId",
+                table: "AspNetUserRoles",
+                column: "RoleId");
+
+            migrationBuilder.CreateIndex(
+                name: "EmailIndex",
+                table: "AspNetUsers",
+                column: "NormalizedEmail");
+
+            migrationBuilder.CreateIndex(
+                name: "UserNameIndex",
+                table: "AspNetUsers",
+                column: "NormalizedUserName",
+                unique: true,
+                filter: "[NormalizedUserName] IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Companies_IsActive",
+                table: "Companies",
+                column: "IsActive",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_CompanyDatabases_CompanyId",
+                table: "CompanyDatabases",
+                column: "CompanyId");
+        }
+
+        /// <inheritdoc />
+        protected override void Down(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.DropTable(
+                name: "AspNetRoleClaims");
+
+            migrationBuilder.DropTable(
+                name: "AspNetUserClaims");
+
+            migrationBuilder.DropTable(
+                name: "AspNetUserLogins");
+
+            migrationBuilder.DropTable(
+                name: "AspNetUserRoles");
+
+            migrationBuilder.DropTable(
+                name: "AspNetUserTokens");
+
+            migrationBuilder.DropTable(
+                name: "CompanyDatabases");
+
+            migrationBuilder.DropTable(
+                name: "AspNetRoles");
+
+            migrationBuilder.DropTable(
+                name: "AspNetUsers");
+
+            migrationBuilder.DropTable(
+                name: "Companies");
+        }
+    }
+}
+
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\Migrations\20261116051029_AddDeviceToMasterErp.cs
+================================================================================
+using System;
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace CRMCoffeeShop.infrastructure.Migrations
+{
+    /// <inheritdoc />
+    public partial class AddDeviceToMasterErp : Migration
+    {
+        /// <inheritdoc />
+        protected override void Up(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.CreateTable(
+                name: "Devices",
+                columns: table => new
+                {
+                    DeviceId = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    CompanyId = table.Column<int>(type: "int", nullable: false),
+                    DeviceCode = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
+                    DeviceName = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+                    IsActive = table.Column<bool>(type: "bit", nullable: false),
+                    CreatedAt = table.Column<DateTime>(type: "datetime2", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_Devices", x => x.DeviceId);
+                    table.ForeignKey(
+                        name: "FK_Devices_Companies_CompanyId",
+                        column: x => x.CompanyId,
+                        principalTable: "Companies",
+                        principalColumn: "CompanyId",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Devices_CompanyId_DeviceCode",
+                table: "Devices",
+                columns: new[] { "CompanyId", "DeviceCode" },
+                unique: true);
+        }
+
+        /// <inheritdoc />
+        protected override void Down(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.DropTable(
+                name: "Devices");
+        }
+    }
+}
+
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\Migrations\20261208091231_InitialMaster.cs
+================================================================================
+using System;
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace CRMCoffeeShop.infrastructure.Migrations
+{
+    /// <inheritdoc />
+    public partial class InitialMaster : Migration
+    {
+        /// <inheritdoc />
+        protected override void Up(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.DropForeignKey(
+                name: "FK_Devices_Companies_CompanyId",
+                table: "Devices");
+
+            migrationBuilder.DropIndex(
+                name: "IX_Companies_IsActive",
+                table: "Companies");
+
+            migrationBuilder.DropPrimaryKey(
+                name: "PK_Devices",
+                table: "Devices");
+
+            migrationBuilder.DropIndex(
+                name: "IX_Devices_CompanyId_DeviceCode",
+                table: "Devices");
+
+            migrationBuilder.RenameTable(
+                name: "Devices",
+                newName: "Device");
+
+            migrationBuilder.AlterColumn<string>(
+                name: "ServerName",
+                table: "CompanyDatabases",
+                type: "nvarchar(200)",
+                maxLength: 200,
+                nullable: false,
+                oldClrType: typeof(string),
+                oldType: "nvarchar(100)",
+                oldMaxLength: 100);
+
+            migrationBuilder.AlterColumn<string>(
+                name: "DeviceName",
+                table: "Device",
+                type: "nvarchar(max)",
+                nullable: false,
+                oldClrType: typeof(string),
+                oldType: "nvarchar(200)",
+                oldMaxLength: 200);
+
+            migrationBuilder.AlterColumn<string>(
+                name: "DeviceCode",
+                table: "Device",
+                type: "nvarchar(max)",
+                nullable: false,
+                oldClrType: typeof(string),
+                oldType: "nvarchar(50)",
+                oldMaxLength: 50);
+
+            migrationBuilder.AddPrimaryKey(
+                name: "PK_Device",
+                table: "Device",
+                column: "DeviceId");
+
+            migrationBuilder.CreateTable(
+                name: "AppUsers",
+                columns: table => new
+                {
+                    AppUserId = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    Username = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
+                    FullName = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    PasswordHash = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    Role = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
+                    TenantCode = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
+                    IsActive = table.Column<bool>(type: "bit", nullable: false),
+                    IsArchived = table.Column<bool>(type: "bit", nullable: false),
+                    ArchivedAt = table.Column<DateTime>(type: "datetime2", nullable: true),
+                    ArchiveReason = table.Column<string>(type: "nvarchar(max)", nullable: true),
+                    SyncId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    UpdatedAt = table.Column<DateTime>(type: "datetime2", nullable: false),
+                    IsSynced = table.Column<bool>(type: "bit", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_AppUsers", x => x.AppUserId);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "SystemSettings",
+                columns: table => new
+                {
+                    SystemSettingId = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    SettingKey = table.Column<string>(type: "nvarchar(450)", nullable: false),
+                    SettingValue = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    Description = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    UpdatedAt = table.Column<DateTime>(type: "datetime2", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_SystemSettings", x => x.SystemSettingId);
+                });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Companies_CompanyCode",
+                table: "Companies",
+                column: "CompanyCode",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Device_CompanyId",
+                table: "Device",
+                column: "CompanyId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_SystemSettings_SettingKey",
+                table: "SystemSettings",
+                column: "SettingKey",
+                unique: true);
+
+            migrationBuilder.AddForeignKey(
+                name: "FK_Device_Companies_CompanyId",
+                table: "Device",
+                column: "CompanyId",
+                principalTable: "Companies",
+                principalColumn: "CompanyId",
+                onDelete: ReferentialAction.Cascade);
+        }
+
+        /// <inheritdoc />
+        protected override void Down(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.DropForeignKey(
+                name: "FK_Device_Companies_CompanyId",
+                table: "Device");
+
+            migrationBuilder.DropTable(
+                name: "AppUsers");
+
+            migrationBuilder.DropTable(
+                name: "SystemSettings");
+
+            migrationBuilder.DropIndex(
+                name: "IX_Companies_CompanyCode",
+                table: "Companies");
+
+            migrationBuilder.DropPrimaryKey(
+                name: "PK_Device",
+                table: "Device");
+
+            migrationBuilder.DropIndex(
+                name: "IX_Device_CompanyId",
+                table: "Device");
+
+            migrationBuilder.RenameTable(
+                name: "Device",
+                newName: "Devices");
+
+            migrationBuilder.AlterColumn<string>(
+                name: "ServerName",
+                table: "CompanyDatabases",
+                type: "nvarchar(100)",
+                maxLength: 100,
+                nullable: false,
+                oldClrType: typeof(string),
+                oldType: "nvarchar(200)",
+                oldMaxLength: 200);
+
+            migrationBuilder.AlterColumn<string>(
+                name: "DeviceName",
+                table: "Devices",
+                type: "nvarchar(200)",
+                maxLength: 200,
+                nullable: false,
+                oldClrType: typeof(string),
+                oldType: "nvarchar(max)");
+
+            migrationBuilder.AlterColumn<string>(
+                name: "DeviceCode",
+                table: "Devices",
+                type: "nvarchar(50)",
+                maxLength: 50,
+                nullable: false,
+                oldClrType: typeof(string),
+                oldType: "nvarchar(max)");
+
+            migrationBuilder.AddPrimaryKey(
+                name: "PK_Devices",
+                table: "Devices",
+                column: "DeviceId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Companies_IsActive",
+                table: "Companies",
+                column: "IsActive",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Devices_CompanyId_DeviceCode",
+                table: "Devices",
+                columns: new[] { "CompanyId", "DeviceCode" },
+                unique: true);
+
+            migrationBuilder.AddForeignKey(
+                name: "FK_Devices_Companies_CompanyId",
+                table: "Devices",
+                column: "CompanyId",
+                principalTable: "Companies",
+                principalColumn: "CompanyId",
+                onDelete: ReferentialAction.Restrict);
+        }
+    }
+}
+
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\Migrations\MasterCrmDBContextModelSnapshot.cs
+================================================================================
+// <auto-generated />
+using System;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+
+#nullable disable
+
+namespace CRMCoffeeShop.infrastructure.Migrations
+{
+    [DbContext(typeof(MasterCrmDBContext))]
+    partial class MasterCrmDBContextModelSnapshot : ModelSnapshot
+    {
+        protected override void BuildModel(ModelBuilder modelBuilder)
+        {
+#pragma warning disable 612, 618
+            modelBuilder
+                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("Relational:MaxIdentifierLength", 128);
+
+            SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.AppUser", b =>
+                {
+                    b.Property<int>("AppUserId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("AppUserId"));
+
+                    b.Property<string>("ArchiveReason")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("FullName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsSynced")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("PasswordHash")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<Guid>("SyncId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TenantCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("AppUserId");
+
+                    b.ToTable("AppUsers");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.Company", b =>
+                {
+                    b.Property<int>("CompanyId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("CompanyId"));
+
+                    b.Property<string>("CompanyCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("CompanyName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.HasKey("CompanyId");
+
+                    b.HasIndex("CompanyCode")
+                        .IsUnique();
+
+                    b.ToTable("Companies");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.CompanyDatabase", b =>
+                {
+                    b.Property<int>("CompanyDatabaseId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("CompanyDatabaseId"));
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("DatabaseName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("ServerName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("CompanyDatabaseId");
+
+                    b.HasIndex("CompanyId");
+
+                    b.ToTable("CompanyDatabases");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.Device", b =>
+                {
+                    b.Property<int>("DeviceId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("DeviceId"));
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("DeviceCode")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("DeviceName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.HasKey("DeviceId");
+
+                    b.HasIndex("CompanyId");
+
+                    b.ToTable("Device");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.SystemSetting", b =>
+                {
+                    b.Property<int>("SystemSettingId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("SystemSettingId"));
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SettingKey")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("SettingValue")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("SystemSettingId");
+
+                    b.HasIndex("SettingKey")
+                        .IsUnique();
+
+                    b.ToTable("SystemSettings");
+                });
+
+            modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("NormalizedName")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NormalizedName")
+                        .IsUnique()
+                        .HasDatabaseName("RoleNameIndex")
+                        .HasFilter("[NormalizedName] IS NOT NULL");
+
+                    b.ToTable("AspNetRoles", (string)null);
+                });
+
+            modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ClaimType")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ClaimValue")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("RoleId")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RoleId");
+
+                    b.ToTable("AspNetRoleClaims", (string)null);
+                });
+
+            modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUser", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<int>("AccessFailedCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<bool>("EmailConfirmed")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("LockoutEnabled")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTimeOffset?>("LockoutEnd")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("NormalizedEmail")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("NormalizedUserName")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("PasswordHash")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PhoneNumber")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("PhoneNumberConfirmed")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("SecurityStamp")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("TwoFactorEnabled")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("UserName")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NormalizedEmail")
+                        .HasDatabaseName("EmailIndex");
+
+                    b.HasIndex("NormalizedUserName")
+                        .IsUnique()
+                        .HasDatabaseName("UserNameIndex")
+                        .HasFilter("[NormalizedUserName] IS NOT NULL");
+
+                    b.ToTable("AspNetUsers", (string)null);
+                });
+
+            modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserClaim<string>", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ClaimType")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ClaimValue")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("AspNetUserClaims", (string)null);
+                });
+
+            modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserLogin<string>", b =>
+                {
+                    b.Property<string>("LoginProvider")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("ProviderKey")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("ProviderDisplayName")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("LoginProvider", "ProviderKey");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("AspNetUserLogins", (string)null);
+                });
+
+            modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserRole<string>", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("RoleId")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("UserId", "RoleId");
+
+                    b.HasIndex("RoleId");
+
+                    b.ToTable("AspNetUserRoles", (string)null);
+                });
+
+            modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserToken<string>", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("LoginProvider")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("Name")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("Value")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("UserId", "LoginProvider", "Name");
+
+                    b.ToTable("AspNetUserTokens", (string)null);
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.CompanyDatabase", b =>
+                {
+                    b.HasOne("CRMCoffeeShop.domain.entities.Company", "Company")
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Company");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.Device", b =>
+                {
+                    b.HasOne("CRMCoffeeShop.domain.entities.Company", "Company")
+                        .WithMany("Devices")
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Company");
+                });
+
+            modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
+                {
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole", null)
+                        .WithMany()
+                        .HasForeignKey("RoleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserClaim<string>", b =>
+                {
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserLogin<string>", b =>
+                {
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserRole<string>", b =>
+                {
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole", null)
+                        .WithMany()
+                        .HasForeignKey("RoleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserToken<string>", b =>
+                {
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.Company", b =>
+                {
+                    b.Navigation("Devices");
+                });
+#pragma warning restore 612, 618
+        }
+    }
+}
+
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\Migrations\TenantCrmDb\20261119171958_AddCoffeeShopTenant.cs
+================================================================================
+using System;
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace CRMCoffeeShop.infrastructure.Migrations.TenantCrmDb
+{
+    /// <inheritdoc />
+    public partial class AddCoffeeShopTenant : Migration
+    {
+        /// <inheritdoc />
+        protected override void Up(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.CreateTable(
+                name: "Customers",
+                columns: table => new
+                {
+                    CustomerId = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    CustomerName = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    PhoneNumber = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    CreatedAt = table.Column<DateTime>(type: "datetime2", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_Customers", x => x.CustomerId);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "CustomerSupports",
+                columns: table => new
+                {
+                    CustomerSupportId = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    CustomerName = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    Type = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    Message = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    Status = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    CreatedAt = table.Column<DateTime>(type: "datetime2", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_CustomerSupports", x => x.CustomerSupportId);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "Products",
+                columns: table => new
+                {
+                    ProductId = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    ProductCode = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
+                    ProductName = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+                    UnitPrice = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
+                    IsActive = table.Column<bool>(type: "bit", nullable: false),
+                    CreatedAt = table.Column<DateTime>(type: "datetime2", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_Products", x => x.ProductId);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "Purchases",
+                columns: table => new
+                {
+                    PurchaseId = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    CustomerId = table.Column<int>(type: "int", nullable: false),
+                    PurchaseDate = table.Column<DateTime>(type: "datetime2", nullable: false),
+                    TotalAmount = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_Purchases", x => x.PurchaseId);
+                    table.ForeignKey(
+                        name: "FK_Purchases_Customers_CustomerId",
+                        column: x => x.CustomerId,
+                        principalTable: "Customers",
+                        principalColumn: "CustomerId",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "PurchaseItems",
+                columns: table => new
+                {
+                    PurchaseItemId = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    PurchaseId = table.Column<int>(type: "int", nullable: false),
+                    ProductId = table.Column<int>(type: "int", nullable: false),
+                    Quantity = table.Column<int>(type: "int", nullable: false),
+                    SubTotal = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_PurchaseItems", x => x.PurchaseItemId);
+                    table.ForeignKey(
+                        name: "FK_PurchaseItems_Products_ProductId",
+                        column: x => x.ProductId,
+                        principalTable: "Products",
+                        principalColumn: "ProductId",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_PurchaseItems_Purchases_PurchaseId",
+                        column: x => x.PurchaseId,
+                        principalTable: "Purchases",
+                        principalColumn: "PurchaseId",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Products_ProductCode",
+                table: "Products",
+                column: "ProductCode",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_PurchaseItems_ProductId",
+                table: "PurchaseItems",
+                column: "ProductId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_PurchaseItems_PurchaseId",
+                table: "PurchaseItems",
+                column: "PurchaseId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Purchases_CustomerId",
+                table: "Purchases",
+                column: "CustomerId");
+        }
+
+        /// <inheritdoc />
+        protected override void Down(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.DropTable(
+                name: "CustomerSupports");
+
+            migrationBuilder.DropTable(
+                name: "PurchaseItems");
+
+            migrationBuilder.DropTable(
+                name: "Products");
+
+            migrationBuilder.DropTable(
+                name: "Purchases");
+
+            migrationBuilder.DropTable(
+                name: "Customers");
+        }
+    }
+}
+
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\Migrations\TenantCrmDb\20261119210431_UpdatedCustomerAndProductEntities.cs
+================================================================================
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace CRMCoffeeShop.infrastructure.Migrations.TenantCrmDb
+{
+    /// <inheritdoc />
+    public partial class UpdatedCustomerAndProductEntities : Migration
+    {
+        /// <inheritdoc />
+        protected override void Up(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.RenameColumn(
+                name: "PhoneNumber",
+                table: "Customers",
+                newName: "LastName");
+
+            migrationBuilder.RenameColumn(
+                name: "CustomerName",
+                table: "Customers",
+                newName: "FirstName");
+
+            migrationBuilder.AddColumn<string>(
+                name: "ProductName",
+                table: "PurchaseItems",
+                type: "nvarchar(max)",
+                nullable: false,
+                defaultValue: "");
+
+            migrationBuilder.AddColumn<string>(
+                name: "EmailAddress",
+                table: "Customers",
+                type: "nvarchar(max)",
+                nullable: false,
+                defaultValue: "");
+
+            migrationBuilder.AddColumn<string>(
+                name: "MiddleName",
+                table: "Customers",
+                type: "nvarchar(max)",
+                nullable: true);
+        }
+
+        /// <inheritdoc />
+        protected override void Down(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.DropColumn(
+                name: "ProductName",
+                table: "PurchaseItems");
+
+            migrationBuilder.DropColumn(
+                name: "EmailAddress",
+                table: "Customers");
+
+            migrationBuilder.DropColumn(
+                name: "MiddleName",
+                table: "Customers");
+
+            migrationBuilder.RenameColumn(
+                name: "LastName",
+                table: "Customers",
+                newName: "PhoneNumber");
+
+            migrationBuilder.RenameColumn(
+                name: "FirstName",
+                table: "Customers",
+                newName: "CustomerName");
+        }
+    }
+}
+
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\Migrations\TenantCrmDb\20261119210925_FixPurchaseItems.cs
+================================================================================
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace CRMCoffeeShop.infrastructure.Migrations.TenantCrmDb
+{
+    /// <inheritdoc />
+    public partial class FixPurchaseItems : Migration
+    {
+        /// <inheritdoc />
+        protected override void Up(MigrationBuilder migrationBuilder)
+        {
+
+        }
+
+        /// <inheritdoc />
+        protected override void Down(MigrationBuilder migrationBuilder)
+        {
+
+        }
+    }
+}
+
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\Migrations\TenantCrmDb\20261206161108_AddArchiveFeatures.cs
+================================================================================
+using System;
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace CRMCoffeeShop.infrastructure.Migrations.TenantCrmDb
+{
+    /// <inheritdoc />
+    public partial class AddArchiveFeatures : Migration
+    {
+        /// <inheritdoc />
+        protected override void Up(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.AddColumn<string>(
+                name: "ArchiveReason",
+                table: "Purchases",
+                type: "nvarchar(500)",
+                maxLength: 500,
+                nullable: true);
+
+            migrationBuilder.AddColumn<DateTime>(
+                name: "ArchivedAt",
+                table: "Purchases",
+                type: "datetime2",
+                nullable: true);
+
+            migrationBuilder.AddColumn<bool>(
+                name: "IsArchived",
+                table: "Purchases",
+                type: "bit",
+                nullable: false,
+                defaultValue: false);
+
+            migrationBuilder.AddColumn<string>(
+                name: "ArchiveReason",
+                table: "Products",
+                type: "nvarchar(500)",
+                maxLength: 500,
+                nullable: true);
+
+            migrationBuilder.AddColumn<DateTime>(
+                name: "ArchivedAt",
+                table: "Products",
+                type: "datetime2",
+                nullable: true);
+
+            migrationBuilder.AddColumn<bool>(
+                name: "IsArchived",
+                table: "Products",
+                type: "bit",
+                nullable: false,
+                defaultValue: false);
+
+            migrationBuilder.AddColumn<string>(
+                name: "ArchiveReason",
+                table: "Customers",
+                type: "nvarchar(500)",
+                maxLength: 500,
+                nullable: true);
+
+            migrationBuilder.AddColumn<DateTime>(
+                name: "ArchivedAt",
+                table: "Customers",
+                type: "datetime2",
+                nullable: true);
+
+            migrationBuilder.AddColumn<bool>(
+                name: "IsArchived",
+                table: "Customers",
+                type: "bit",
+                nullable: false,
+                defaultValue: false);
+
+            migrationBuilder.CreateTable(
+                name: "AuditLogs",
+                columns: table => new
+                {
+                    AuditLogId = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    EntityType = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
+                    EntityId = table.Column<int>(type: "int", nullable: false),
+                    EntityName = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+                    Action = table.Column<string>(type: "nvarchar(20)", maxLength: 20, nullable: false),
+                    Reason = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: false),
+                    PerformedBy = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
+                    PerformedAt = table.Column<DateTime>(type: "datetime2", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_AuditLogs", x => x.AuditLogId);
+                });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_AuditLogs_PerformedAt",
+                table: "AuditLogs",
+                column: "PerformedAt");
+        }
+
+        /// <inheritdoc />
+        protected override void Down(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.DropTable(
+                name: "AuditLogs");
+
+            migrationBuilder.DropColumn(
+                name: "ArchiveReason",
+                table: "Purchases");
+
+            migrationBuilder.DropColumn(
+                name: "ArchivedAt",
+                table: "Purchases");
+
+            migrationBuilder.DropColumn(
+                name: "IsArchived",
+                table: "Purchases");
+
+            migrationBuilder.DropColumn(
+                name: "ArchiveReason",
+                table: "Products");
+
+            migrationBuilder.DropColumn(
+                name: "ArchivedAt",
+                table: "Products");
+
+            migrationBuilder.DropColumn(
+                name: "IsArchived",
+                table: "Products");
+
+            migrationBuilder.DropColumn(
+                name: "ArchiveReason",
+                table: "Customers");
+
+            migrationBuilder.DropColumn(
+                name: "ArchivedAt",
+                table: "Customers");
+
+            migrationBuilder.DropColumn(
+                name: "IsArchived",
+                table: "Customers");
+        }
+    }
+}
+
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\Migrations\TenantCrmDb\20261208091544_InitialTenant.cs
+================================================================================
+using System;
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace CRMCoffeeShop.infrastructure.Migrations.TenantCrmDb
+{
+    /// <inheritdoc />
+    public partial class InitialTenant : Migration
+    {
+        /// <inheritdoc />
+        protected override void Up(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.AddColumn<string>(
+                name: "ArchivedBy",
+                table: "Purchases",
+                type: "nvarchar(max)",
+                nullable: true);
+
+            migrationBuilder.AddColumn<bool>(
+                name: "IsSynced",
+                table: "Purchases",
+                type: "bit",
+                nullable: false,
+                defaultValue: false);
+
+            migrationBuilder.AddColumn<string>(
+                name: "PaymentMethod",
+                table: "Purchases",
+                type: "nvarchar(max)",
+                nullable: false,
+                defaultValue: "");
+
+            migrationBuilder.AddColumn<int>(
+                name: "PointsEarned",
+                table: "Purchases",
+                type: "int",
+                nullable: false,
+                defaultValue: 0);
+
+            migrationBuilder.AddColumn<Guid>(
+                name: "SyncId",
+                table: "Purchases",
+                type: "uniqueidentifier",
+                nullable: false,
+                defaultValue: new Guid("00000000-0000-0000-0000-000000000000"));
+
+            migrationBuilder.AddColumn<DateTime>(
+                name: "UpdatedAt",
+                table: "Purchases",
+                type: "datetime2",
+                nullable: false,
+                defaultValue: new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified));
+
+            migrationBuilder.AddColumn<bool>(
+                name: "IsSynced",
+                table: "PurchaseItems",
+                type: "bit",
+                nullable: false,
+                defaultValue: false);
+
+            migrationBuilder.AddColumn<Guid>(
+                name: "SyncId",
+                table: "PurchaseItems",
+                type: "uniqueidentifier",
+                nullable: false,
+                defaultValue: new Guid("00000000-0000-0000-0000-000000000000"));
+
+            migrationBuilder.AddColumn<decimal>(
+                name: "UnitPrice",
+                table: "PurchaseItems",
+                type: "decimal(18,2)",
+                precision: 18,
+                scale: 2,
+                nullable: false,
+                defaultValue: 0m);
+
+            migrationBuilder.AddColumn<DateTime>(
+                name: "UpdatedAt",
+                table: "PurchaseItems",
+                type: "datetime2",
+                nullable: false,
+                defaultValue: new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified));
+
+            migrationBuilder.AddColumn<string>(
+                name: "ArchivedBy",
+                table: "Products",
+                type: "nvarchar(max)",
+                nullable: true);
+
+            migrationBuilder.AddColumn<string>(
+                name: "Category",
+                table: "Products",
+                type: "nvarchar(max)",
+                nullable: false,
+                defaultValue: "");
+
+            migrationBuilder.AddColumn<bool>(
+                name: "IsSynced",
+                table: "Products",
+                type: "bit",
+                nullable: false,
+                defaultValue: false);
+
+            migrationBuilder.AddColumn<Guid>(
+                name: "SyncId",
+                table: "Products",
+                type: "uniqueidentifier",
+                nullable: false,
+                defaultValue: new Guid("00000000-0000-0000-0000-000000000000"));
+
+            migrationBuilder.AddColumn<DateTime>(
+                name: "UpdatedAt",
+                table: "Products",
+                type: "datetime2",
+                nullable: false,
+                defaultValue: new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified));
+
+            migrationBuilder.AddColumn<string>(
+                name: "ArchiveReason",
+                table: "CustomerSupports",
+                type: "nvarchar(500)",
+                maxLength: 500,
+                nullable: true);
+
+            migrationBuilder.AddColumn<DateTime>(
+                name: "ArchivedAt",
+                table: "CustomerSupports",
+                type: "datetime2",
+                nullable: true);
+
+            migrationBuilder.AddColumn<string>(
+                name: "ArchivedBy",
+                table: "CustomerSupports",
+                type: "nvarchar(max)",
+                nullable: true);
+
+            migrationBuilder.AddColumn<bool>(
+                name: "IsArchived",
+                table: "CustomerSupports",
+                type: "bit",
+                nullable: false,
+                defaultValue: false);
+
+            migrationBuilder.AddColumn<bool>(
+                name: "IsSynced",
+                table: "CustomerSupports",
+                type: "bit",
+                nullable: false,
+                defaultValue: false);
+
+            migrationBuilder.AddColumn<DateTime>(
+                name: "ResolvedAt",
+                table: "CustomerSupports",
+                type: "datetime2",
+                nullable: true);
+
+            migrationBuilder.AddColumn<Guid>(
+                name: "SyncId",
+                table: "CustomerSupports",
+                type: "uniqueidentifier",
+                nullable: false,
+                defaultValue: new Guid("00000000-0000-0000-0000-000000000000"));
+
+            migrationBuilder.AddColumn<DateTime>(
+                name: "UpdatedAt",
+                table: "CustomerSupports",
+                type: "datetime2",
+                nullable: false,
+                defaultValue: new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified));
+
+            migrationBuilder.AddColumn<string>(
+                name: "ArchivedBy",
+                table: "Customers",
+                type: "nvarchar(max)",
+                nullable: true);
+
+            migrationBuilder.AddColumn<bool>(
+                name: "IsSynced",
+                table: "Customers",
+                type: "bit",
+                nullable: false,
+                defaultValue: false);
+
+            migrationBuilder.AddColumn<int>(
+                name: "LoyaltyPoints",
+                table: "Customers",
+                type: "int",
+                nullable: false,
+                defaultValue: 0);
+
+            migrationBuilder.AddColumn<Guid>(
+                name: "SyncId",
+                table: "Customers",
+                type: "uniqueidentifier",
+                nullable: false,
+                defaultValue: new Guid("00000000-0000-0000-0000-000000000000"));
+
+            migrationBuilder.AddColumn<DateTime>(
+                name: "UpdatedAt",
+                table: "Customers",
+                type: "datetime2",
+                nullable: false,
+                defaultValue: new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified));
+
+            migrationBuilder.AlterColumn<string>(
+                name: "Action",
+                table: "AuditLogs",
+                type: "nvarchar(30)",
+                maxLength: 30,
+                nullable: false,
+                oldClrType: typeof(string),
+                oldType: "nvarchar(20)",
+                oldMaxLength: 20);
+
+            migrationBuilder.AddColumn<string>(
+                name: "ActorRole",
+                table: "AuditLogs",
+                type: "nvarchar(max)",
+                nullable: false,
+                defaultValue: "");
+
+            migrationBuilder.AddColumn<bool>(
+                name: "IsSynced",
+                table: "AuditLogs",
+                type: "bit",
+                nullable: false,
+                defaultValue: false);
+
+            migrationBuilder.AddColumn<string>(
+                name: "PreviousValues",
+                table: "AuditLogs",
+                type: "nvarchar(max)",
+                nullable: true);
+
+            migrationBuilder.AddColumn<Guid>(
+                name: "SyncId",
+                table: "AuditLogs",
+                type: "uniqueidentifier",
+                nullable: false,
+                defaultValue: new Guid("00000000-0000-0000-0000-000000000000"));
+
+            migrationBuilder.AddColumn<string>(
+                name: "TenantCode",
+                table: "AuditLogs",
+                type: "nvarchar(max)",
+                nullable: false,
+                defaultValue: "");
+
+            migrationBuilder.AddColumn<DateTime>(
+                name: "UpdatedAt",
+                table: "AuditLogs",
+                type: "datetime2",
+                nullable: false,
+                defaultValue: new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified));
+
+            migrationBuilder.AddColumn<string>(
+                name: "UpdatedValues",
+                table: "AuditLogs",
+                type: "nvarchar(max)",
+                nullable: true);
+
+            migrationBuilder.CreateTable(
+                name: "FunctionRooms",
+                columns: table => new
+                {
+                    FunctionRoomId = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    RoomName = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    Capacity = table.Column<int>(type: "int", nullable: false),
+                    Status = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    IsArchived = table.Column<bool>(type: "bit", nullable: false),
+                    ArchivedAt = table.Column<DateTime>(type: "datetime2", nullable: true),
+                    ArchiveReason = table.Column<string>(type: "nvarchar(max)", nullable: true),
+                    SyncId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    UpdatedAt = table.Column<DateTime>(type: "datetime2", nullable: false),
+                    IsSynced = table.Column<bool>(type: "bit", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_FunctionRooms", x => x.FunctionRoomId);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "Promotions",
+                columns: table => new
+                {
+                    PromotionId = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    PromoName = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    DiscountDisplay = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    DiscountPercent = table.Column<decimal>(type: "decimal(18,2)", nullable: false),
+                    IsActive = table.Column<bool>(type: "bit", nullable: false),
+                    IsArchived = table.Column<bool>(type: "bit", nullable: false),
+                    ArchivedAt = table.Column<DateTime>(type: "datetime2", nullable: true),
+                    ArchiveReason = table.Column<string>(type: "nvarchar(max)", nullable: true),
+                    SyncId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    UpdatedAt = table.Column<DateTime>(type: "datetime2", nullable: false),
+                    IsSynced = table.Column<bool>(type: "bit", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_Promotions", x => x.PromotionId);
+                });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Purchases_SyncId",
+                table: "Purchases",
+                column: "SyncId",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_PurchaseItems_SyncId",
+                table: "PurchaseItems",
+                column: "SyncId",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Products_SyncId",
+                table: "Products",
+                column: "SyncId",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_CustomerSupports_SyncId",
+                table: "CustomerSupports",
+                column: "SyncId",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Customers_SyncId",
+                table: "Customers",
+                column: "SyncId",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_AuditLogs_SyncId",
+                table: "AuditLogs",
+                column: "SyncId",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_FunctionRooms_SyncId",
+                table: "FunctionRooms",
+                column: "SyncId",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Promotions_SyncId",
+                table: "Promotions",
+                column: "SyncId",
+                unique: true);
+        }
+
+        /// <inheritdoc />
+        protected override void Down(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.DropTable(
+                name: "FunctionRooms");
+
+            migrationBuilder.DropTable(
+                name: "Promotions");
+
+            migrationBuilder.DropIndex(
+                name: "IX_Purchases_SyncId",
+                table: "Purchases");
+
+            migrationBuilder.DropIndex(
+                name: "IX_PurchaseItems_SyncId",
+                table: "PurchaseItems");
+
+            migrationBuilder.DropIndex(
+                name: "IX_Products_SyncId",
+                table: "Products");
+
+            migrationBuilder.DropIndex(
+                name: "IX_CustomerSupports_SyncId",
+                table: "CustomerSupports");
+
+            migrationBuilder.DropIndex(
+                name: "IX_Customers_SyncId",
+                table: "Customers");
+
+            migrationBuilder.DropIndex(
+                name: "IX_AuditLogs_SyncId",
+                table: "AuditLogs");
+
+            migrationBuilder.DropColumn(
+                name: "ArchivedBy",
+                table: "Purchases");
+
+            migrationBuilder.DropColumn(
+                name: "IsSynced",
+                table: "Purchases");
+
+            migrationBuilder.DropColumn(
+                name: "PaymentMethod",
+                table: "Purchases");
+
+            migrationBuilder.DropColumn(
+                name: "PointsEarned",
+                table: "Purchases");
+
+            migrationBuilder.DropColumn(
+                name: "SyncId",
+                table: "Purchases");
+
+            migrationBuilder.DropColumn(
+                name: "UpdatedAt",
+                table: "Purchases");
+
+            migrationBuilder.DropColumn(
+                name: "IsSynced",
+                table: "PurchaseItems");
+
+            migrationBuilder.DropColumn(
+                name: "SyncId",
+                table: "PurchaseItems");
+
+            migrationBuilder.DropColumn(
+                name: "UnitPrice",
+                table: "PurchaseItems");
+
+            migrationBuilder.DropColumn(
+                name: "UpdatedAt",
+                table: "PurchaseItems");
+
+            migrationBuilder.DropColumn(
+                name: "ArchivedBy",
+                table: "Products");
+
+            migrationBuilder.DropColumn(
+                name: "Category",
+                table: "Products");
+
+            migrationBuilder.DropColumn(
+                name: "IsSynced",
+                table: "Products");
+
+            migrationBuilder.DropColumn(
+                name: "SyncId",
+                table: "Products");
+
+            migrationBuilder.DropColumn(
+                name: "UpdatedAt",
+                table: "Products");
+
+            migrationBuilder.DropColumn(
+                name: "ArchiveReason",
+                table: "CustomerSupports");
+
+            migrationBuilder.DropColumn(
+                name: "ArchivedAt",
+                table: "CustomerSupports");
+
+            migrationBuilder.DropColumn(
+                name: "ArchivedBy",
+                table: "CustomerSupports");
+
+            migrationBuilder.DropColumn(
+                name: "IsArchived",
+                table: "CustomerSupports");
+
+            migrationBuilder.DropColumn(
+                name: "IsSynced",
+                table: "CustomerSupports");
+
+            migrationBuilder.DropColumn(
+                name: "ResolvedAt",
+                table: "CustomerSupports");
+
+            migrationBuilder.DropColumn(
+                name: "SyncId",
+                table: "CustomerSupports");
+
+            migrationBuilder.DropColumn(
+                name: "UpdatedAt",
+                table: "CustomerSupports");
+
+            migrationBuilder.DropColumn(
+                name: "ArchivedBy",
+                table: "Customers");
+
+            migrationBuilder.DropColumn(
+                name: "IsSynced",
+                table: "Customers");
+
+            migrationBuilder.DropColumn(
+                name: "LoyaltyPoints",
+                table: "Customers");
+
+            migrationBuilder.DropColumn(
+                name: "SyncId",
+                table: "Customers");
+
+            migrationBuilder.DropColumn(
+                name: "UpdatedAt",
+                table: "Customers");
+
+            migrationBuilder.DropColumn(
+                name: "ActorRole",
+                table: "AuditLogs");
+
+            migrationBuilder.DropColumn(
+                name: "IsSynced",
+                table: "AuditLogs");
+
+            migrationBuilder.DropColumn(
+                name: "PreviousValues",
+                table: "AuditLogs");
+
+            migrationBuilder.DropColumn(
+                name: "SyncId",
+                table: "AuditLogs");
+
+            migrationBuilder.DropColumn(
+                name: "TenantCode",
+                table: "AuditLogs");
+
+            migrationBuilder.DropColumn(
+                name: "UpdatedAt",
+                table: "AuditLogs");
+
+            migrationBuilder.DropColumn(
+                name: "UpdatedValues",
+                table: "AuditLogs");
+
+            migrationBuilder.AlterColumn<string>(
+                name: "Action",
+                table: "AuditLogs",
+                type: "nvarchar(20)",
+                maxLength: 20,
+                nullable: false,
+                oldClrType: typeof(string),
+                oldType: "nvarchar(30)",
+                oldMaxLength: 30);
+        }
+    }
+}
+
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\Migrations\TenantCrmDb\20261208164017_AddCustomerPaymentsModule.cs
+================================================================================
+using System;
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace CRMCoffeeShop.infrastructure.Migrations.TenantCrmDb
+{
+    /// <inheritdoc />
+    public partial class AddCustomerPaymentsModule : Migration
+    {
+        /// <inheritdoc />
+        protected override void Up(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.CreateTable(
+                name: "Payments",
+                columns: table => new
+                {
+                    PaymentId = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    TransactionId = table.Column<string>(type: "nvarchar(60)", maxLength: 60, nullable: false),
+                    PurchaseId = table.Column<int>(type: "int", nullable: false),
+                    CustomerId = table.Column<int>(type: "int", nullable: false),
+                    AmountPaid = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
+                    PaymentMethod = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
+                    PaymentDate = table.Column<DateTime>(type: "datetime2", nullable: false),
+                    Status = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false),
+                    Notes = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: true),
+                    RecordedBy = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
+                    LastModifiedBy = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: true),
+                    LastModifiedAt = table.Column<DateTime>(type: "datetime2", nullable: true),
+                    LastActionReason = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: true),
+                    SyncId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    UpdatedAt = table.Column<DateTime>(type: "datetime2", nullable: false),
+                    IsSynced = table.Column<bool>(type: "bit", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_Payments", x => x.PaymentId);
+                    table.ForeignKey(
+                        name: "FK_Payments_Customers_CustomerId",
+                        column: x => x.CustomerId,
+                        principalTable: "Customers",
+                        principalColumn: "CustomerId",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_Payments_Purchases_PurchaseId",
+                        column: x => x.PurchaseId,
+                        principalTable: "Purchases",
+                        principalColumn: "PurchaseId",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Payments_CustomerId",
+                table: "Payments",
+                column: "CustomerId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Payments_PurchaseId",
+                table: "Payments",
+                column: "PurchaseId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Payments_SyncId",
+                table: "Payments",
+                column: "SyncId",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Payments_TransactionId",
+                table: "Payments",
+                column: "TransactionId",
+                unique: true);
+        }
+
+        /// <inheritdoc />
+        protected override void Down(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.DropTable(
+                name: "Payments");
+        }
+    }
+}
+
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\Migrations\TenantCrmDb\TenantCrmDbContextModelSnapshot.cs
+================================================================================
+// <auto-generated />
+using System;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+
+#nullable disable
+
+namespace CRMCoffeeShop.infrastructure.Migrations.TenantCrmDb
+{
+    [DbContext(typeof(TenantCrmDbContext))]
+    partial class TenantCrmDbContextModelSnapshot : ModelSnapshot
+    {
+        protected override void BuildModel(ModelBuilder modelBuilder)
+        {
+#pragma warning disable 612, 618
+            modelBuilder
+                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("Relational:MaxIdentifierLength", 128);
+
+            SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.AuditLog", b =>
+                {
+                    b.Property<int>("AuditLogId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("AuditLogId"));
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ActorRole")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("EntityId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("EntityName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("EntityType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<bool>("IsSynced")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("PerformedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PerformedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("PreviousValues")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid>("SyncId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TenantCode")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedValues")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("AuditLogId");
+
+                    b.HasIndex("PerformedAt");
+
+                    b.HasIndex("SyncId")
+                        .IsUnique();
+
+                    b.ToTable("AuditLogs");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.Customer", b =>
+                {
+                    b.Property<int>("CustomerId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("CustomerId"));
+
+                    b.Property<string>("ArchiveReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ArchivedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("EmailAddress")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("FirstName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsSynced")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("LastName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("LoyaltyPoints")
+                        .HasColumnType("int");
+
+                    b.Property<string>("MiddleName")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("SyncId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("CustomerId");
+
+                    b.HasIndex("SyncId")
+                        .IsUnique();
+
+                    b.ToTable("Customers");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.CustomerSupport", b =>
+                {
+                    b.Property<int>("CustomerSupportId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("CustomerSupportId"));
+
+                    b.Property<string>("ArchiveReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ArchivedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CustomerName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsSynced")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("SyncId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("CustomerSupportId");
+
+                    b.HasIndex("SyncId")
+                        .IsUnique();
+
+                    b.ToTable("CustomerSupports");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.FunctionRoom", b =>
+                {
+                    b.Property<int>("FunctionRoomId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("FunctionRoomId"));
+
+                    b.Property<string>("ArchiveReason")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Capacity")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsSynced")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("RoomName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("SyncId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("FunctionRoomId");
+
+                    b.HasIndex("SyncId")
+                        .IsUnique();
+
+                    b.ToTable("FunctionRooms");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.Payment", b =>
+                {
+                    b.Property<int>("PaymentId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("PaymentId"));
+
+                    b.Property<decimal>("AmountPaid")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsSynced")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("LastActionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("LastModifiedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LastModifiedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("PaymentDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<int>("PurchaseId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RecordedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<Guid>("SyncId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TransactionId")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("PaymentId");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("PurchaseId");
+
+                    b.HasIndex("SyncId")
+                        .IsUnique();
+
+                    b.HasIndex("TransactionId")
+                        .IsUnique();
+
+                    b.ToTable("Payments");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.Product", b =>
+                {
+                    b.Property<int>("ProductId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("ProductId"));
+
+                    b.Property<string>("ArchiveReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ArchivedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsSynced")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("ProductCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("ProductName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("SyncId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("ProductId");
+
+                    b.HasIndex("ProductCode")
+                        .IsUnique();
+
+                    b.HasIndex("SyncId")
+                        .IsUnique();
+
+                    b.ToTable("Products");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.Promotion", b =>
+                {
+                    b.Property<int>("PromotionId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("PromotionId"));
+
+                    b.Property<string>("ArchiveReason")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("DiscountDisplay")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal>("DiscountPercent")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsSynced")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("PromoName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("SyncId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("PromotionId");
+
+                    b.HasIndex("SyncId")
+                        .IsUnique();
+
+                    b.ToTable("Promotions");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.Purchase", b =>
+                {
+                    b.Property<int>("PurchaseId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("PurchaseId"));
+
+                    b.Property<string>("ArchiveReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ArchivedBy")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsSynced")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("PointsEarned")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("PurchaseDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("SyncId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("TotalAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("PurchaseId");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("SyncId")
+                        .IsUnique();
+
+                    b.ToTable("Purchases");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.PurchaseItem", b =>
+                {
+                    b.Property<int>("PurchaseItemId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("PurchaseItemId"));
+
+                    b.Property<bool>("IsSynced")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("ProductId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ProductName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("PurchaseId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("SubTotal")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid>("SyncId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("PurchaseItemId");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("PurchaseId");
+
+                    b.HasIndex("SyncId")
+                        .IsUnique();
+
+                    b.ToTable("PurchaseItems");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.Payment", b =>
+                {
+                    b.HasOne("CRMCoffeeShop.domain.entities.Customer", "Customer")
+                        .WithMany("Payments")
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("CRMCoffeeShop.domain.entities.Purchase", "Purchase")
+                        .WithMany("Payments")
+                        .HasForeignKey("PurchaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("Purchase");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.Purchase", b =>
+                {
+                    b.HasOne("CRMCoffeeShop.domain.entities.Customer", "Customer")
+                        .WithMany("Purchases")
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.PurchaseItem", b =>
+                {
+                    b.HasOne("CRMCoffeeShop.domain.entities.Product", "Product")
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("CRMCoffeeShop.domain.entities.Purchase", "Purchase")
+                        .WithMany("PurchaseItems")
+                        .HasForeignKey("PurchaseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Product");
+
+                    b.Navigation("Purchase");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.Customer", b =>
+                {
+                    b.Navigation("Payments");
+
+                    b.Navigation("Purchases");
+                });
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.Purchase", b =>
+                {
+                    b.Navigation("Payments");
+
+                    b.Navigation("PurchaseItems");
+                });
+#pragma warning restore 612, 618
+        }
+    }
+}
+
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\security\PasswordHasher.cs
+================================================================================
+using System;
+using System.Security.Cryptography;
+
+namespace CRMCoffeeShop.infrastructure.security
+{
+    public static class PasswordHasher
+    {
+        private const int SaltSize = 16;
+        private const int KeySize = 32;
+        private const int Iterations = 100_000;
+
+        public static string HashPassword(string password)
+        {
+            if (string.IsNullOrWhiteSpace(password) || password.Length < 6)
+                throw new ArgumentException("Password must be at least 6 characters long.");
+
+            byte[] salt = RandomNumberGenerator.GetBytes(SaltSize);
+            byte[] hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, KeySize);
+            return $"{Convert.ToBase64String(salt)}.{Convert.ToBase64String(hash)}";
+        }
+
+        public static bool VerifyPassword(string password, string storedHash)
+        {
+            if (string.IsNullOrWhiteSpace(password) || string.IsNullOrWhiteSpace(storedHash))
+                return false;
+
+            var parts = storedHash.Split('.');
+            if (parts.Length != 2) return false;
+
+            byte[] salt = Convert.FromBase64String(parts[0]);
+            byte[] expectedHash = Convert.FromBase64String(parts[1]);
+            byte[] actualHash = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, KeySize);
+
+            return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\security\RoleGuard.cs
+================================================================================
+using CRMCoffeeShop.infrastructure.data;
+
+namespace CRMCoffeeShop.api.Security;
+
+public static class RoleGuard
+{
+    public static void EnsureManagerOrAbove(ITenantContextProvider provider)
+    {
+        if (provider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
+            throw new UnauthorizedAccessException("Access denied: Manager, Admin, or Super Admin role required.");
+    }
+
+    public static void EnsureAdminOrAbove(ITenantContextProvider provider)
+    {
+        if (provider.CurrentRole is not ("Admin" or "Super Admin"))
+            throw new UnauthorizedAccessException("Access denied: Admin or Super Admin role required.");
+    }
+
+    public static void EnsureSuperAdmin(ITenantContextProvider provider)
+    {
+        if (provider.CurrentRole != "Super Admin")
+            throw new UnauthorizedAccessException("Access denied: Super Admin role required.");
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.infrastructure\security\SessionTokenService.cs
+================================================================================
+using System;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Configuration;
+
+namespace CRMCoffeeShop.api.Security
+{
+    public record AuthSessionPayload(int UserId, string Username, string FullName, string Role, string? TenantCode, DateTime ExpiresUtc);
+
+    public class SessionTokenService(IConfiguration config)
+    {
+        private byte[] GetKey()
+        {
+            var secret = config["Security:TokenSigningKey"] ?? "KopiCo_Default_Change_In_UserSecrets_2026_!@#";
+            return SHA256.HashData(Encoding.UTF8.GetBytes(secret));
+        }
+
+        public string CreateToken(AuthSessionPayload payload)
+        {
+            var json = JsonSerializer.Serialize(payload);
+            var payloadB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
+            using var hmac = new HMACSHA256(GetKey());
+            var sigB64 = Convert.ToBase64String(hmac.ComputeHash(Encoding.UTF8.GetBytes(payloadB64)));
+            return $"{payloadB64}.{sigB64}";
+        }
+
+        public AuthSessionPayload? ValidateToken(string? token)
+        {
+            if (string.IsNullOrWhiteSpace(token)) return null;
+            var parts = token.Split('.');
+            if (parts.Length != 2) return null;
+
+            using var hmac = new HMACSHA256(GetKey());
+            var expectedSig = Convert.ToBase64String(hmac.ComputeHash(Encoding.UTF8.GetBytes(parts[0])));
+            if (!CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(expectedSig),
+                Encoding.UTF8.GetBytes(parts[1])))
+                return null;
+
+            var json = Encoding.UTF8.GetString(Convert.FromBase64String(parts[0]));
+            var payload = JsonSerializer.Deserialize<AuthSessionPayload>(json);
+            if (payload is null || payload.ExpiresUtc < DateTime.UtcNow) return null;
+            return payload;
+        }
+    }
+}
+

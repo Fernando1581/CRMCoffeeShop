@@ -1,0 +1,765 @@
+﻿================================================================================
+FILE: CRMCoffeeShop.Infrastructure\CRMCoffeeShop.infrastructure.csproj
+================================================================================
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.14" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.14">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.14" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="10.0.14">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CRMCoffeeShop.Domain\CRMCoffeeShop.domain.csproj" />
+  </ItemGroup>
+
+</Project>
+
+
+================================================================================
+FILE: CRMCoffeeShop.Infrastructure\data\DatabaseInitializer.cs
+================================================================================
+using System;
+using System.Linq;
+using CRMCoffeeShop.domain.entities;
+using CRMCoffeeShop.infrastructure.security;
+using Microsoft.EntityFrameworkCore;
+
+namespace CRMCoffeeShop.infrastructure.data
+{
+    public static class DatabaseInitializer
+    {
+        public static void InitializeAll(MasterCrmDBContext masterDb, ITenantContextProvider tenantProvider)
+        {
+            if (masterDb.Database.GetPendingMigrations().Any())
+                masterDb.Database.Migrate();
+            else
+                masterDb.Database.EnsureCreated();
+
+            if (!masterDb.Companies.Any())
+            {
+                masterDb.Companies.AddRange(
+                    new Company { CompanyCode = "TenantA", CompanyName = "Kopi & Co - Downtown Flagship (Tenant A)", IsActive = true },
+                    new Company { CompanyCode = "TenantB", CompanyName = "Kopi & Co - Uptown Roastery (Tenant B)", IsActive = true },
+                    new Company { CompanyCode = "TenantC", CompanyName = "Kopi & Co - Seaside Express (Tenant C)", IsActive = true }
+                );
+                masterDb.SaveChanges();
+            }
+
+            if (!masterDb.SystemSettings.Any())
+            {
+                masterDb.SystemSettings.AddRange(
+                    new SystemSetting { SettingKey = "InactiveDaysThreshold", SettingValue = "30", Description = "Days without purchase before customer is classified as Inactive" },
+                    new SystemSetting { SettingKey = "HighValueSpendThreshold", SettingValue = "50", Description = "Minimum cumulative spend to qualify as High-Value customer" },
+                    new SystemSetting { SettingKey = "HighValueMinPurchases", SettingValue = "5", Description = "Minimum purchases to qualify as High-Value customer" },
+                    new SystemSetting { SettingKey = "PointsPerCurrencyUnit", SettingValue = "1", Description = "Loyalty points earned per currency unit spent" }
+                );
+                masterDb.SaveChanges();
+            }
+
+            if (!masterDb.AppUsers.Any())
+            {
+                masterDb.AppUsers.AddRange(
+                    new AppUser { Username = "superadmin", FullName = "System Owner", PasswordHash = PasswordHasher.HashPassword("Admin@123"), Role = "Super Admin", TenantCode = "ALL", IsActive = true },
+                    new AppUser { Username = "admin_a", FullName = "Admin Tenant A", PasswordHash = PasswordHasher.HashPassword("Admin@123"), Role = "Admin", TenantCode = "TenantA", IsActive = true },
+                    new AppUser { Username = "admin_b", FullName = "Admin Tenant B", PasswordHash = PasswordHasher.HashPassword("Admin@123"), Role = "Admin", TenantCode = "TenantB", IsActive = true },
+                    new AppUser { Username = "admin_c", FullName = "Admin Tenant C", PasswordHash = PasswordHasher.HashPassword("Admin@123"), Role = "Admin", TenantCode = "TenantC", IsActive = true },
+                    new AppUser { Username = "manager_a", FullName = "Manager Tenant A", PasswordHash = PasswordHasher.HashPassword("Manager@123"), Role = "Manager", TenantCode = "TenantA", IsActive = true },
+                    new AppUser { Username = "staff_a", FullName = "Staff Tenant A", PasswordHash = PasswordHasher.HashPassword("Staff@123"), Role = "Staff", TenantCode = "TenantA", IsActive = true },
+                    new AppUser { Username = "manager_b", FullName = "Manager Tenant B", PasswordHash = PasswordHasher.HashPassword("Manager@123"), Role = "Manager", TenantCode = "TenantB", IsActive = true },
+                    new AppUser { Username = "staff_b", FullName = "Staff Tenant B", PasswordHash = PasswordHasher.HashPassword("Staff@123"), Role = "Staff", TenantCode = "TenantB", IsActive = true },
+                    new AppUser { Username = "manager_c", FullName = "Manager Tenant C", PasswordHash = PasswordHasher.HashPassword("Manager@123"), Role = "Manager", TenantCode = "TenantC", IsActive = true },
+                    new AppUser { Username = "staff_c", FullName = "Staff Tenant C", PasswordHash = PasswordHasher.HashPassword("Staff@123"), Role = "Staff", TenantCode = "TenantC", IsActive = true }
+                );
+                masterDb.SaveChanges();
+            }
+
+            foreach (var tenant in new[] { "TenantA", "TenantB", "TenantC" })
+            {
+                try
+                {
+                    using var tenantDb = tenantProvider.CreateLocalSqlDbContext(tenant);
+                    if (tenantDb.Database.GetPendingMigrations().Any())
+                        tenantDb.Database.Migrate();
+                    else
+                        tenantDb.Database.EnsureCreated();
+
+                    EnsureExtendedSchemaAndBackfill(tenantDb, tenant);
+
+                    if (!tenantDb.Products.Any())
+                    {
+                        tenantDb.Products.AddRange(
+                            new Product { ProductCode = $"{tenant}-ESP01", ProductName = "Caramel Macchiato", Category = "Espresso", UnitPrice = 4.75m, IsActive = true },
+                            new Product { ProductCode = $"{tenant}-CLD02", ProductName = "Vanilla Sweet Cream Cold Brew", Category = "Cold Brew", UnitPrice = 4.50m, IsActive = true },
+                            new Product { ProductCode = $"{tenant}-MTC03", ProductName = "Ceremonial Matcha Latte", Category = "Tea & Matcha", UnitPrice = 5.25m, IsActive = true },
+                            new Product { ProductCode = $"{tenant}-PST04", ProductName = "Butter Croissant", Category = "Pastry", UnitPrice = 3.50m, IsActive = true }
+                        );
+                        tenantDb.SaveChanges();
+                    }
+
+                    if (!tenantDb.LoyaltyRewards.Any())
+                    {
+                        tenantDb.LoyaltyRewards.AddRange(
+                            new LoyaltyReward { RewardName = "Free Handcrafted Espresso", Description = "Redeem for any regular espresso beverage.", PointsRequired = 25, RewardValueDisplay = "1 Free Drink", IsActive = true },
+                            new LoyaltyReward { RewardName = "Complimentary Butter Croissant", Description = "Freshly baked pastry reward.", PointsRequired = 15, RewardValueDisplay = "1 Free Pastry", IsActive = true },
+                            new LoyaltyReward { RewardName = "20% Off Next Order", Description = "Loyalty member appreciation discount.", PointsRequired = 40, RewardValueDisplay = "20% OFF", IsActive = true }
+                        );
+                        tenantDb.SaveChanges();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[DB Init Warning] {tenant}: {ex.Message}");
+                }
+            }
+        }
+
+        private static void EnsureExtendedSchemaAndBackfill(TenantCrmDbContext db, string tenant)
+        {
+            const string schemaSql = @"
+IF OBJECT_ID(N'[dbo].[Payments]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[Payments] (
+        [PaymentId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [TransactionId] NVARCHAR(60) NOT NULL,
+        [PurchaseId] INT NOT NULL,
+        [CustomerId] INT NOT NULL,
+        [AmountPaid] DECIMAL(18,2) NOT NULL,
+        [PaymentMethod] NVARCHAR(50) NOT NULL,
+        [PaymentDate] DATETIME2 NOT NULL,
+        [Status] NVARCHAR(30) NOT NULL DEFAULT N'Completed',
+        [Notes] NVARCHAR(500) NULL,
+        [RecordedBy] NVARCHAR(100) NOT NULL DEFAULT N'System',
+        [LastModifiedBy] NVARCHAR(100) NULL,
+        [LastModifiedAt] DATETIME2 NULL,
+        [LastActionReason] NVARCHAR(500) NULL,
+        [SyncId] UNIQUEIDENTIFIER NOT NULL,
+        [UpdatedAt] DATETIME2 NOT NULL,
+        [IsSynced] BIT NOT NULL DEFAULT 0,
+        CONSTRAINT [UQ_Payments_TransactionId] UNIQUE ([TransactionId]),
+        CONSTRAINT [UQ_Payments_SyncId] UNIQUE ([SyncId]),
+        CONSTRAINT [FK_Payments_Purchases_PurchaseId] FOREIGN KEY ([PurchaseId]) REFERENCES [dbo].[Purchases]([PurchaseId]) ON DELETE NO ACTION,
+        CONSTRAINT [FK_Payments_Customers_CustomerId] FOREIGN KEY ([CustomerId]) REFERENCES [dbo].[Customers]([CustomerId]) ON DELETE NO ACTION
+    );
+END
+
+IF COL_LENGTH('dbo.Promotions', 'Description') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [Description] NVARCHAR(500) NOT NULL DEFAULT N'';
+IF COL_LENGTH('dbo.Promotions', 'TargetSegment') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [TargetSegment] NVARCHAR(50) NOT NULL DEFAULT N'All';
+IF COL_LENGTH('dbo.Promotions', 'StartDate') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [StartDate] DATETIME2 NOT NULL DEFAULT GETUTCDATE();
+IF COL_LENGTH('dbo.Promotions', 'EndDate') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [EndDate] DATETIME2 NOT NULL DEFAULT DATEADD(day, 30, GETUTCDATE());
+
+IF OBJECT_ID(N'[dbo].[LoyaltyRewards]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[LoyaltyRewards] (
+        [LoyaltyRewardId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [RewardName] NVARCHAR(200) NOT NULL,
+        [Description] NVARCHAR(500) NOT NULL DEFAULT N'',
+        [PointsRequired] INT NOT NULL,
+        [RewardValueDisplay] NVARCHAR(100) NOT NULL DEFAULT N'',
+        [IsActive] BIT NOT NULL DEFAULT 1,
+        [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+        [SyncId] UNIQUEIDENTIFIER NOT NULL,
+        [UpdatedAt] DATETIME2 NOT NULL,
+        [IsSynced] BIT NOT NULL DEFAULT 0
+    );
+END
+
+IF OBJECT_ID(N'[dbo].[RewardRedemptions]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[RewardRedemptions] (
+        [RewardRedemptionId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [CustomerId] INT NOT NULL,
+        [LoyaltyRewardId] INT NOT NULL,
+        [RewardName] NVARCHAR(200) NOT NULL,
+        [PointsUsed] INT NOT NULL,
+        [RedeemedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+        [RedeemedBy] NVARCHAR(100) NOT NULL DEFAULT N'System',
+        [SyncId] UNIQUEIDENTIFIER NOT NULL,
+        [UpdatedAt] DATETIME2 NOT NULL,
+        [IsSynced] BIT NOT NULL DEFAULT 0,
+        CONSTRAINT [FK_RewardRedemptions_Customers] FOREIGN KEY ([CustomerId]) REFERENCES [dbo].[Customers]([CustomerId]) ON DELETE NO ACTION,
+        CONSTRAINT [FK_RewardRedemptions_LoyaltyRewards] FOREIGN KEY ([LoyaltyRewardId]) REFERENCES [dbo].[LoyaltyRewards]([LoyaltyRewardId]) ON DELETE NO ACTION
+    );
+END
+
+IF OBJECT_ID(N'[dbo].[PromotionAssignments]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[PromotionAssignments] (
+        [PromotionAssignmentId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [PromotionId] INT NOT NULL,
+        [CustomerId] INT NOT NULL,
+        [AssignedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+        [AssignedBy] NVARCHAR(100) NOT NULL DEFAULT N'System',
+        [HasPurchasedAfter] BIT NOT NULL DEFAULT 0,
+        [ResultingPurchaseId] INT NULL,
+        [ResultingPurchaseDate] DATETIME2 NULL,
+        [SyncId] UNIQUEIDENTIFIER NOT NULL,
+        [UpdatedAt] DATETIME2 NOT NULL,
+        [IsSynced] BIT NOT NULL DEFAULT 0,
+        CONSTRAINT [FK_PromotionAssignments_Promotions] FOREIGN KEY ([PromotionId]) REFERENCES [dbo].[Promotions]([PromotionId]) ON DELETE CASCADE,
+        CONSTRAINT [FK_PromotionAssignments_Customers] FOREIGN KEY ([CustomerId]) REFERENCES [dbo].[Customers]([CustomerId]) ON DELETE NO ACTION
+    );
+END
+
+IF OBJECT_ID(N'[dbo].[BiActionRecords]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[BiActionRecords] (
+        [BiActionRecordId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [ActionKey] NVARCHAR(100) NOT NULL,
+        [Status] NVARCHAR(30) NOT NULL DEFAULT N'Pending',
+        [UpdatedBy] NVARCHAR(100) NOT NULL DEFAULT N'System',
+        [SyncId] UNIQUEIDENTIFIER NOT NULL,
+        [UpdatedAt] DATETIME2 NOT NULL,
+        [IsSynced] BIT NOT NULL DEFAULT 0,
+        CONSTRAINT [UQ_BiActionRecords_ActionKey] UNIQUE ([ActionKey])
+    );
+END";
+            db.Database.ExecuteSqlRaw(schemaSql);
+
+            var unlinkedPurchases = db.Purchases
+                .Where(p => !db.Payments.Any(pay => pay.PurchaseId == p.PurchaseId))
+                .ToList();
+
+            if (unlinkedPurchases.Count > 0)
+            {
+                foreach (var p in unlinkedPurchases)
+                {
+                    db.Payments.Add(new Payment
+                    {
+                        TransactionId = $"TXN-{tenant.ToUpperInvariant()}-{p.PurchaseDate:yyyyMMdd}-{p.PurchaseId:D4}",
+                        PurchaseId = p.PurchaseId,
+                        CustomerId = p.CustomerId,
+                        AmountPaid = p.TotalAmount,
+                        PaymentMethod = string.IsNullOrWhiteSpace(p.PaymentMethod) ? "Cash" : p.PaymentMethod,
+                        PaymentDate = p.PurchaseDate,
+                        Status = p.IsArchived ? "Voided" : "Completed",
+                        Notes = "Recorded via Purchase Checkout",
+                        RecordedBy = "System",
+                        LastActionReason = p.IsArchived ? p.ArchiveReason : null,
+                        UpdatedAt = DateTime.UtcNow,
+                        IsSynced = false
+                    });
+                }
+                db.SaveChanges();
+            }
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Infrastructure\data\MasterCrmDBContext.cs
+================================================================================
+using Microsoft.EntityFrameworkCore;
+using CRMCoffeeShop.domain.entities;
+
+namespace CRMCoffeeShop.infrastructure.data
+{
+    public class MasterCrmDBContext : DbContext
+    {
+        private const string FallbackLocalMasterConnection =
+            "Server=(localdb)\\MSSQLLocalDB;Database=KopiCo_Master;Trusted_Connection=True;TrustServerCertificate=True;";
+
+        public MasterCrmDBContext() { }
+
+        public MasterCrmDBContext(DbContextOptions<MasterCrmDBContext> options)
+            : base(options)
+        {
+        }
+
+        public DbSet<Company> Companies { get; set; } = null!;
+        public DbSet<CompanyDatabase> CompanyDatabases { get; set; } = null!;
+        public DbSet<AppUser> AppUsers { get; set; } = null!;
+        public DbSet<SystemSetting> SystemSettings { get; set; } = null!;
+        public DbSet<AuditLog> AuditLogs { get; set; } = null!;
+
+        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+        {
+            if (!optionsBuilder.IsConfigured)
+            {
+                optionsBuilder.UseSqlServer(FallbackLocalMasterConnection);
+            }
+        }
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+
+            modelBuilder.Entity<Company>(entity =>
+            {
+                entity.HasKey(e => e.CompanyId);
+                entity.HasIndex(e => e.CompanyCode).IsUnique();
+                entity.Property(e => e.CompanyCode).HasMaxLength(50).IsRequired();
+                entity.Property(e => e.CompanyName).HasMaxLength(150).IsRequired();
+            });
+
+            modelBuilder.Entity<AppUser>(entity =>
+            {
+                entity.HasKey(e => e.AppUserId);
+                entity.HasIndex(e => e.Username).IsUnique();
+                entity.Property(e => e.Username).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.FullName).HasMaxLength(150).IsRequired();
+                entity.Property(e => e.Role).HasMaxLength(50).IsRequired();
+
+                entity.Property(e => e.TenantCode).HasMaxLength(50).IsRequired(false);
+            });
+
+            modelBuilder.Entity<SystemSetting>(entity =>
+            {
+                entity.HasKey(e => e.SystemSettingId);
+                entity.HasIndex(e => e.SettingKey).IsUnique();
+                entity.Property(e => e.SettingKey).HasMaxLength(100).IsRequired();
+            });
+
+            modelBuilder.Entity<AuditLog>(entity =>
+            {
+                entity.HasKey(e => e.AuditLogId);
+                entity.Property(e => e.TenantCode).HasMaxLength(50).IsRequired(false);
+            });
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Infrastructure\data\TenantCrmDbContext.cs
+================================================================================
+using CRMCoffeeShop.domain.entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace CRMCoffeeShop.infrastructure.data
+{
+    public class TenantCrmDbContext : DbContext
+    {
+        public TenantCrmDbContext(DbContextOptions<TenantCrmDbContext> options) : base(options) { }
+
+        public DbSet<Product> Products => Set<Product>();
+        public DbSet<Customer> Customers => Set<Customer>();
+        public DbSet<Purchase> Purchases => Set<Purchase>();
+        public DbSet<PurchaseItem> PurchaseItems => Set<PurchaseItem>();
+        public DbSet<Payment> Payments => Set<Payment>();
+        public DbSet<CustomerSupport> CustomerSupports => Set<CustomerSupport>();
+        public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+        public DbSet<Promotion> Promotions => Set<Promotion>();
+        public DbSet<PromotionAssignment> PromotionAssignments => Set<PromotionAssignment>();
+        public DbSet<LoyaltyReward> LoyaltyRewards => Set<LoyaltyReward>();
+        public DbSet<RewardRedemption> RewardRedemptions => Set<RewardRedemption>();
+        public DbSet<BiActionRecord> BiActionRecords => Set<BiActionRecord>();
+        public DbSet<FunctionRoom> FunctionRooms => Set<FunctionRoom>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+
+            modelBuilder.Entity<Customer>(entity =>
+            {
+                entity.HasKey(x => x.CustomerId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.ArchiveReason).HasMaxLength(500);
+            });
+
+            modelBuilder.Entity<Product>(entity =>
+            {
+                entity.HasKey(x => x.ProductId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.ProductCode).HasMaxLength(50).IsRequired();
+                entity.Property(x => x.ProductName).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.UnitPrice).HasPrecision(18, 2);
+                entity.Property(x => x.ArchiveReason).HasMaxLength(500);
+                entity.HasIndex(x => x.ProductCode).IsUnique();
+            });
+
+            modelBuilder.Entity<Purchase>(entity =>
+            {
+                entity.HasKey(x => x.PurchaseId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
+                entity.Property(x => x.ArchiveReason).HasMaxLength(500);
+                entity.HasOne(x => x.Customer)
+                      .WithMany(x => x.Purchases)
+                      .HasForeignKey(x => x.CustomerId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<PurchaseItem>(entity =>
+            {
+                entity.HasKey(x => x.PurchaseItemId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.UnitPrice).HasPrecision(18, 2);
+                entity.Property(x => x.SubTotal).HasPrecision(18, 2);
+                entity.HasOne(x => x.Purchase)
+                      .WithMany(x => x.PurchaseItems)
+                      .HasForeignKey(x => x.PurchaseId)
+                      .OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne(x => x.Product)
+                      .WithMany()
+                      .HasForeignKey(x => x.ProductId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<Payment>(entity =>
+            {
+                entity.HasKey(x => x.PaymentId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.HasIndex(x => x.TransactionId).IsUnique();
+                entity.Property(x => x.TransactionId).HasMaxLength(60).IsRequired();
+                entity.Property(x => x.AmountPaid).HasPrecision(18, 2);
+                entity.Property(x => x.PaymentMethod).HasMaxLength(50).IsRequired();
+                entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
+                entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.Property(x => x.RecordedBy).HasMaxLength(100).IsRequired();
+                entity.Property(x => x.LastModifiedBy).HasMaxLength(100);
+                entity.Property(x => x.LastActionReason).HasMaxLength(500);
+
+                entity.HasOne(x => x.Purchase)
+                      .WithMany(x => x.Payments)
+                      .HasForeignKey(x => x.PurchaseId)
+                      .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(x => x.Customer)
+                      .WithMany(x => x.Payments)
+                      .HasForeignKey(x => x.CustomerId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<CustomerSupport>(entity =>
+            {
+                entity.HasKey(x => x.CustomerSupportId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.ArchiveReason).HasMaxLength(500);
+            });
+
+            modelBuilder.Entity<AuditLog>(entity =>
+            {
+                entity.HasKey(x => x.AuditLogId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.EntityType).HasMaxLength(50).IsRequired();
+                entity.Property(x => x.EntityName).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.Action).HasMaxLength(30).IsRequired();
+                entity.Property(x => x.Reason).HasMaxLength(500).IsRequired();
+                entity.Property(x => x.PerformedBy).HasMaxLength(100).IsRequired();
+                entity.HasIndex(x => x.PerformedAt);
+            });
+
+            modelBuilder.Entity<Promotion>(entity =>
+            {
+                entity.HasKey(x => x.PromotionId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.PromoName).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.Description).HasMaxLength(500);
+                entity.Property(x => x.DiscountDisplay).HasMaxLength(100);
+                entity.Property(x => x.DiscountPercent).HasPrecision(18, 2);
+                entity.Property(x => x.TargetSegment).HasMaxLength(50);
+            });
+
+            modelBuilder.Entity<PromotionAssignment>(entity =>
+            {
+                entity.HasKey(x => x.PromotionAssignmentId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.HasIndex(x => new { x.PromotionId, x.CustomerId }).IsUnique();
+                entity.HasOne(x => x.Promotion)
+                      .WithMany(x => x.Assignments)
+                      .HasForeignKey(x => x.PromotionId)
+                      .OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne(x => x.Customer)
+                      .WithMany()
+                      .HasForeignKey(x => x.CustomerId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<LoyaltyReward>(entity =>
+            {
+                entity.HasKey(x => x.LoyaltyRewardId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.RewardName).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.Description).HasMaxLength(500);
+                entity.Property(x => x.RewardValueDisplay).HasMaxLength(100);
+            });
+
+            modelBuilder.Entity<RewardRedemption>(entity =>
+            {
+                entity.HasKey(x => x.RewardRedemptionId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+                entity.Property(x => x.RewardName).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.RedeemedBy).HasMaxLength(100);
+                entity.HasOne(x => x.Customer)
+                      .WithMany()
+                      .HasForeignKey(x => x.CustomerId)
+                      .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(x => x.LoyaltyReward)
+                      .WithMany()
+                      .HasForeignKey(x => x.LoyaltyRewardId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<BiActionRecord>(entity =>
+            {
+                entity.HasKey(x => x.BiActionRecordId);
+                entity.HasIndex(x => x.ActionKey).IsUnique();
+                entity.Property(x => x.ActionKey).HasMaxLength(100).IsRequired();
+                entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
+            });
+
+            modelBuilder.Entity<FunctionRoom>(entity =>
+            {
+                entity.HasKey(x => x.FunctionRoomId);
+                entity.HasIndex(x => x.SyncId).IsUnique();
+            });
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Infrastructure\data\TenantCrmDbContextFactory.cs
+================================================================================
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Design;
+
+namespace CRMCoffeeShop.infrastructure.data
+{
+    public class TenantCrmDbContextFactory : IDesignTimeDbContextFactory<TenantCrmDbContext>
+    {
+        public TenantCrmDbContext CreateDbContext(string[] args)
+        {
+            var optionsBuilder = new DbContextOptionsBuilder<TenantCrmDbContext>();
+            optionsBuilder.UseSqlServer(
+                "Server=(localdb)\\MSSQLLocalDB;Database=KopiCo_TenantA;Trusted_Connection=True;TrustServerCertificate=True;");
+
+            return new TenantCrmDbContext(optionsBuilder.Options);
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Infrastructure\data\TenantDbContextFactory.cs
+================================================================================
+using System;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
+
+namespace CRMCoffeeShop.infrastructure.data
+{
+    public interface ITenantContextProvider
+    {
+        string CurrentTenant { get; set; }
+        string CurrentActor { get; set; }
+        string CurrentRole { get; set; }
+        bool IsAuthenticated { get; set; }
+
+        TenantCrmDbContext CreateActiveDbContext(string? tenantOverride = null);
+        TenantCrmDbContext CreateLocalSqlDbContext(string? tenantOverride = null);
+        TenantCrmDbContext CreateMonsterAspDbContext(string? tenantOverride = null);
+    }
+
+    public class TenantContextProvider : ITenantContextProvider
+    {
+        private readonly IConfiguration _config;
+
+        public string CurrentTenant { get; set; } = string.Empty;
+        public string CurrentActor { get; set; } = "System";
+        public string CurrentRole { get; set; } = string.Empty;
+        public bool IsAuthenticated { get; set; } = false;
+
+        public TenantContextProvider(IConfiguration config)
+        {
+            _config = config;
+        }
+
+        public static string NormalizeTenant(string? tenant)
+        {
+            if (string.IsNullOrWhiteSpace(tenant))
+                throw new UnauthorizedAccessException("Tenant assignment is missing.");
+
+            return tenant.Replace(" ", "").Trim().ToUpperInvariant() switch
+            {
+                "TENANTA" => "TenantA",
+                "TENANTB" => "TenantB",
+                "TENANTC" => "TenantC",
+                _ => throw new UnauthorizedAccessException($"Unrecognized tenant '{tenant}'.")
+            };
+        }
+
+        public TenantCrmDbContext CreateActiveDbContext(string? tenantOverride = null)
+        {
+            var mode = _config["DatabaseSettings:ActiveMode"] ?? "Local";
+            return mode.Equals("Cloud", StringComparison.OrdinalIgnoreCase)
+                ? CreateMonsterAspDbContext(tenantOverride)
+                : CreateLocalSqlDbContext(tenantOverride);
+        }
+
+        public TenantCrmDbContext CreateLocalSqlDbContext(string? tenantOverride = null)
+        {
+            var tenant = NormalizeTenant(tenantOverride ?? CurrentTenant);
+            var connStr = _config.GetConnectionString($"Local_{tenant}");
+            if (string.IsNullOrWhiteSpace(connStr))
+                throw new InvalidOperationException($"Connection string 'Local_{tenant}' is not configured.");
+
+            var options = new DbContextOptionsBuilder<TenantCrmDbContext>()
+                .UseSqlServer(connStr)
+                .ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning))
+                .Options;
+            return new TenantCrmDbContext(options);
+        }
+
+        public TenantCrmDbContext CreateMonsterAspDbContext(string? tenantOverride = null)
+        {
+            var tenant = NormalizeTenant(tenantOverride ?? CurrentTenant);
+            var connStr = _config[$"CloudBackupConnections:{tenant}"]
+                          ?? _config.GetConnectionString($"MonsterAsp_{tenant}");
+
+            if (string.IsNullOrWhiteSpace(connStr))
+                throw new InvalidOperationException($"MonsterASP connection string 'CloudBackupConnections:{tenant}' is missing in configuration.");
+
+            var options = new DbContextOptionsBuilder<TenantCrmDbContext>()
+                .UseSqlServer(connStr, sqlOptions =>
+                {
+                    sqlOptions.EnableRetryOnFailure(
+                        maxRetryCount: 3,
+                        maxRetryDelay: TimeSpan.FromSeconds(5),
+                        errorNumbersToAdd: null);
+                })
+                .ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning))
+                .Options;
+            return new TenantCrmDbContext(options);
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Infrastructure\security\PasswordHasher.cs
+================================================================================
+using System;
+using System.Security.Cryptography;
+
+namespace CRMCoffeeShop.infrastructure.security
+{
+    public static class PasswordHasher
+    {
+        private const int SaltSize = 16;
+        private const int KeySize = 32;
+        private const int Iterations = 100_000;
+
+        public static string HashPassword(string password)
+        {
+            if (string.IsNullOrWhiteSpace(password) || password.Length < 6)
+                throw new ArgumentException("Password must be at least 6 characters long.");
+
+            byte[] salt = RandomNumberGenerator.GetBytes(SaltSize);
+            byte[] hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, KeySize);
+            return $"{Convert.ToBase64String(salt)}.{Convert.ToBase64String(hash)}";
+        }
+
+        public static bool VerifyPassword(string password, string storedHash)
+        {
+            if (string.IsNullOrWhiteSpace(password) || string.IsNullOrWhiteSpace(storedHash))
+                return false;
+
+            var parts = storedHash.Split('.');
+            if (parts.Length != 2) return false;
+
+            byte[] salt = Convert.FromBase64String(parts[0]);
+            byte[] expectedHash = Convert.FromBase64String(parts[1]);
+            byte[] actualHash = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, KeySize);
+
+            return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Infrastructure\security\RoleGuard.cs
+================================================================================
+using CRMCoffeeShop.infrastructure.data;
+
+namespace CRMCoffeeShop.api.Security;
+
+public static class RoleGuard
+{
+    public static void EnsureManagerOrAbove(ITenantContextProvider provider)
+    {
+        if (provider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
+            throw new UnauthorizedAccessException("Access denied: Manager, Admin, or Super Admin role required.");
+    }
+
+    public static void EnsureAdminOrAbove(ITenantContextProvider provider)
+    {
+        if (provider.CurrentRole is not ("Admin" or "Super Admin"))
+            throw new UnauthorizedAccessException("Access denied: Admin or Super Admin role required.");
+    }
+
+    public static void EnsureSuperAdmin(ITenantContextProvider provider)
+    {
+        if (provider.CurrentRole != "Super Admin")
+            throw new UnauthorizedAccessException("Access denied: Super Admin role required.");
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Infrastructure\security\SessionTokenService.cs
+================================================================================
+using System;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Configuration;
+
+namespace CRMCoffeeShop.api.Security
+{
+    public record AuthSessionPayload(int UserId, string Username, string FullName, string Role, string? TenantCode, DateTime ExpiresUtc);
+
+    public class SessionTokenService(IConfiguration config)
+    {
+        private byte[] GetKey()
+        {
+            var secret = config["Security:TokenSigningKey"] ?? "KopiCo_Default_Change_In_UserSecrets_2026_!@#";
+            return SHA256.HashData(Encoding.UTF8.GetBytes(secret));
+        }
+
+        public string CreateToken(AuthSessionPayload payload)
+        {
+            var json = JsonSerializer.Serialize(payload);
+            var payloadB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
+            using var hmac = new HMACSHA256(GetKey());
+            var sigB64 = Convert.ToBase64String(hmac.ComputeHash(Encoding.UTF8.GetBytes(payloadB64)));
+            return $"{payloadB64}.{sigB64}";
+        }
+
+        public AuthSessionPayload? ValidateToken(string? token)
+        {
+            if (string.IsNullOrWhiteSpace(token)) return null;
+            var parts = token.Split('.');
+            if (parts.Length != 2) return null;
+
+            using var hmac = new HMACSHA256(GetKey());
+            var expectedSig = Convert.ToBase64String(hmac.ComputeHash(Encoding.UTF8.GetBytes(parts[0])));
+            if (!CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(expectedSig),
+                Encoding.UTF8.GetBytes(parts[1])))
+                return null;
+
+            var json = Encoding.UTF8.GetString(Convert.FromBase64String(parts[0]));
+            var payload = JsonSerializer.Deserialize<AuthSessionPayload>(json);
+            if (payload is null || payload.ExpiresUtc < DateTime.UtcNow) return null;
+            return payload;
+        }
+    }
+}
+

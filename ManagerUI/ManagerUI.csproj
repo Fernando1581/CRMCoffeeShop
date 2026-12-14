@@ -9,19 +9,15 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Remove="Resources\logo.png" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <EmbeddedResource Include="Resources\logo.png">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </EmbeddedResource>
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="..\ASPAPI\CRMCoffeeShop.api.csproj" />
     <ProjectReference Include="..\CRMCoffeeShop.domain\CRMCoffeeShop.domain.csproj" />
     <ProjectReference Include="..\CRMCoffeeShop.Infrastructure\CRMCoffeeShop.infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="Resources\logo.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
 </Project>

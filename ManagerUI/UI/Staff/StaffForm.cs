@@ -11,7 +11,6 @@ namespace ManagerUI.UI.Staff
         private readonly ApiService _apiService;
         private readonly string _user;
         private readonly string _tenant;
-
         private Panel? _pnlMainContent;
         private PurchasesView _purchasesView = null!;
         private PaymentsView _paymentsView = null!;
@@ -19,7 +18,6 @@ namespace ManagerUI.UI.Staff
         private StaffSupportView _supportView = null!;
         private Label? _lblSyncBadge;
         private Label _lblSubHeader = null!;
-
         private readonly Color _sidebarColor = Color.FromArgb(92, 58, 33);
         private readonly Color _primaryColor = Color.FromArgb(245, 158, 11);
 
@@ -48,14 +46,11 @@ namespace ManagerUI.UI.Staff
                 Close();
                 return;
             }
-
             _lblSubHeader.Text = $"STAFF • {_tenant.ToUpper()} ({sub.PlanCode})";
-
             await _purchasesView.ReloadAsync();
             await _paymentsView.ReloadAsync();
             await _customersView.ReloadAsync();
             await _supportView.ReloadAsync();
-
             var sync = await _apiService.GetSyncStatusAsync();
             if (_lblSyncBadge != null)
             {
@@ -74,13 +69,34 @@ namespace ManagerUI.UI.Staff
             var pnlSidebar = new Panel { Dock = DockStyle.Left, Width = 250, BackColor = _sidebarColor };
             Controls.Add(pnlSidebar);
 
-            var pnlLogoBg = new Panel { Location = new Point(20, 20), Size = new Size(50, 50), BackColor = Color.White };
-            try { pnlLogoBg.Controls.Add(new PictureBox { Image = Image.FromFile("Resources/logo.png"), SizeMode = PictureBoxSizeMode.Zoom, Dock = DockStyle.Fill, Padding = new Padding(2) }); }
-            catch { pnlLogoBg.Controls.Add(new Label { Text = "☕", Font = new Font("Segoe UI", 20f), ForeColor = _primaryColor, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter }); }
-            pnlSidebar.Controls.Add(pnlLogoBg);
+            pnlSidebar.Controls.Add(new PictureBox
+            {
+                Image = Image.FromFile("Resources/logo.png"),
+                Location = new Point(20, 20),
+                Size = new Size(50, 50),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = Color.Transparent
+            });
 
-            pnlSidebar.Controls.Add(new Label { Text = "Kopi & Co", Font = new Font("Segoe UI", 18f, FontStyle.Bold), ForeColor = Color.White, Location = new Point(80, 22), Width = 160, Height = 30, UseMnemonic = false });
-            _lblSubHeader = new Label { Text = $"STAFF • {_tenant.ToUpper()}", Font = new Font("Segoe UI", 8f, FontStyle.Bold), ForeColor = _primaryColor, Location = new Point(82, 56), AutoSize = true };
+            pnlSidebar.Controls.Add(new Label
+            {
+                Text = "Kopi & Co",
+                Font = new Font("Segoe UI", 18f, FontStyle.Bold),
+                ForeColor = Color.White,
+                Location = new Point(80, 22),
+                Width = 160,
+                Height = 30,
+                UseMnemonic = false
+            });
+
+            _lblSubHeader = new Label
+            {
+                Text = $"STAFF • {_tenant.ToUpper()}",
+                Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+                ForeColor = _primaryColor,
+                Location = new Point(82, 56),
+                AutoSize = true
+            };
             pnlSidebar.Controls.Add(_lblSubHeader);
 
             var btnFirst = DialogHelper.CreateSidebarButton(pnlSidebar, "🛒  Customer Purchases", 120, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_purchasesView); await _purchasesView.ReloadAsync(); }, 50);
@@ -88,10 +104,28 @@ namespace ManagerUI.UI.Staff
             DialogHelper.CreateSidebarButton(pnlSidebar, "👥  Customer Records", 230, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_customersView); await _customersView.ReloadAsync(); }, 50);
             DialogHelper.CreateSidebarButton(pnlSidebar, "💬  Customer Support", 285, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_supportView); await _supportView.ReloadAsync(); }, 50);
 
-            _lblSyncBadge = new Label { Text = "● Local DB Active", Dock = DockStyle.Bottom, Height = 36, ForeColor = Color.LightGreen, Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleCenter };
+            _lblSyncBadge = new Label
+            {
+                Text = "● Local DB Active",
+                Dock = DockStyle.Bottom,
+                Height = 36,
+                ForeColor = Color.LightGreen,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleCenter
+            };
             pnlSidebar.Controls.Add(_lblSyncBadge);
 
-            var btnLogout = new Button { Text = "🚪 Logout", Dock = DockStyle.Bottom, Height = 48, FlatStyle = FlatStyle.Flat, BackColor = _sidebarColor, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(30, 0, 0, 0) };
+            var btnLogout = new Button
+            {
+                Text = "🚪 Logout",
+                Dock = DockStyle.Bottom,
+                Height = 48,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = _sidebarColor,
+                ForeColor = Color.White,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(30, 0, 0, 0)
+            };
             btnLogout.FlatAppearance.BorderSize = 0;
             btnLogout.Click += (_, _) => Close();
             pnlSidebar.Controls.Add(btnLogout);

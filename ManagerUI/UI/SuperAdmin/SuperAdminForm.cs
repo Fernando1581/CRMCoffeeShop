@@ -12,17 +12,14 @@ namespace ManagerUI.UI.SuperAdmin
     {
         private readonly ApiService _apiService;
         private readonly string _user;
-
         private Panel _pnlSidebar = null!;
         private Panel? _pnlMainContent;
         private Label _lblSyncBadge = null!;
-
         private AdminBranchesView _tenantsView = null!;
         private SuperAdminSubscriptionsView _subscriptionsView = null!;
         private AdminAccountsView _adminAccountsView = null!;
         private SuperAdminSettingsView _settingsView = null!;
         private AuditLogsView _auditView = null!;
-
         private readonly Color _sidebarColor = Color.FromArgb(92, 58, 33);
         private readonly Color _primaryColor = Color.FromArgb(245, 158, 11);
 
@@ -46,7 +43,6 @@ namespace ManagerUI.UI.SuperAdmin
             await _adminAccountsView.ReloadAsync();
             await _settingsView.ReloadAsync();
             await _auditView.ReloadAsync();
-
             var sync = await _apiService.GetSyncStatusAsync();
             _lblSyncBadge.Text = sync.IsCloudReachable ? "● Cloud Backup Online" : "● Local Master DB Active";
             _lblSyncBadge.ForeColor = sync.IsCloudReachable ? Color.LightGreen : Color.Gold;
@@ -62,29 +58,14 @@ namespace ManagerUI.UI.SuperAdmin
             _pnlSidebar = new Panel { Dock = DockStyle.Left, Width = 250, BackColor = _sidebarColor };
             Controls.Add(_pnlSidebar);
 
-            var pnlLogoBg = new Panel { Location = new Point(20, 20), Size = new Size(50, 50), BackColor = Color.White };
-            try
+            _pnlSidebar.Controls.Add(new PictureBox
             {
-                pnlLogoBg.Controls.Add(new PictureBox
-                {
-                    Image = Image.FromFile("Resources/logo.png"),
-                    SizeMode = PictureBoxSizeMode.Zoom,
-                    Dock = DockStyle.Fill,
-                    Padding = new Padding(2)
-                });
-            }
-            catch
-            {
-                pnlLogoBg.Controls.Add(new Label
-                {
-                    Text = "☕",
-                    Font = new Font("Segoe UI", 20f),
-                    ForeColor = _primaryColor,
-                    Dock = DockStyle.Fill,
-                    TextAlign = ContentAlignment.MiddleCenter
-                });
-            }
-            _pnlSidebar.Controls.Add(pnlLogoBg);
+                Image = Image.FromFile("Resources/logo.png"),
+                Location = new Point(20, 20),
+                Size = new Size(50, 50),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = Color.Transparent
+            });
 
             _pnlSidebar.Controls.Add(new Label
             {
@@ -196,7 +177,6 @@ namespace ManagerUI.UI.SuperAdmin
             {
                 _tenantsView, _subscriptionsView, _adminAccountsView, _settingsView, _auditView
             });
-
             DialogHelper.ActivateSidebarButton(_pnlSidebar, btnFirst, _sidebarColor, _primaryColor);
             ShowView(_tenantsView);
         }

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Data;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -14,14 +15,35 @@ namespace ManagerUI.UI.Manager
 {
     public class ManagerDashboardViewControl : UserControl
     {
+        // Light Coffee Shop Palette
+        private static readonly Color BgCanvas = DialogHelper.BgColor;
+        private static readonly Color SurfaceCard = Color.White;
+        private static readonly Color SurfaceCardHover = Color.FromArgb(254, 250, 242);
+        private static readonly Color SurfaceInset = Color.FromArgb(252, 249, 244);
+        private static readonly Color BorderWarm = Color.FromArgb(228, 218, 205);
+        private static readonly Color CoffeeDark = Color.FromArgb(92, 58, 33);
+        private static readonly Color CoffeeMuted = Color.FromArgb(120, 98, 82);
+        private static readonly Color AccentGold = Color.FromArgb(245, 158, 11);
+        private static readonly Color AccentCaramel = Color.FromArgb(217, 119, 6);
+        private static readonly Color AccentEmerald = Color.FromArgb(22, 163, 74);
+        private static readonly Color AccentSky = Color.FromArgb(2, 132, 199);
+        private static readonly Color AccentCoral = Color.FromArgb(220, 38, 38);
+
         private readonly ApiService _apiService;
         private readonly Panel _pnlDashboardView;
-        private readonly Panel _pnlDrilldownView;
+        private readonly Panel _pnlScrollHost;
+        private readonly TableLayoutPanel _tlpKpis;
+        private readonly TableLayoutPanel _tlpCharts;
+        private readonly Panel[] _kpiCards = new Panel[4];
+        private readonly Panel[] _graphCards = new Panel[6];
+
         private readonly Label _lblKpi1, _lblKpi2, _lblKpi3, _lblKpi4;
         private readonly Label _lblStatus;
         private readonly Button _btnRefresh;
         private readonly Panel[] _chartCanvases = new Panel[6];
         private readonly ToolTip _chartToolTip = new();
+
+        private readonly Panel _pnlDrilldownView;
         private readonly Label _lblDrillTitle;
         private readonly Label _lblDrillSubtitle;
         private readonly Label _lblDrillBanner;
@@ -29,20 +51,24 @@ namespace ManagerUI.UI.Manager
         private readonly Button _btnOpenFullModule;
         private readonly DataGridView _gridDrilldown;
         private readonly Label _lblDrillEmpty;
+
         private DataTable _drilldownSourceTable = new();
         private Func<Task>? _currentFullModuleAction;
         private string _lastTooltipText = string.Empty;
+
         private List<(int Year, int Month, string Label, decimal Value)> _monthlySalesSeries = new();
         private List<(int ProductId, string Label, decimal Value)> _topProductsSeries = new();
         private List<(string Label, decimal Value, Color Color)> _segmentSeries = new();
         private List<(string Label, decimal Value)> _topSpendersSeries = new();
         private List<(string Label, decimal Value)> _paymentMethodSeries = new();
         private List<(string Label, decimal Value)> _supportTypeSeries = new();
+
         private List<PurchaseDrillRow> _purchaseRows = new();
         private List<PaymentDrillRow> _paymentRows = new();
         private List<ProductDrillRow> _productRows = new();
         private List<CustomerDrillRow> _customerRows = new();
         private List<SupportDrillRow> _supportRows = new();
+
         private readonly List<(RectangleF Bounds, int Year, int Month, string Label)> _monthlyHitTargets = new();
         private readonly List<(RectangleF Bounds, int ProductId, string ProductName)> _topProductHitTargets = new();
         private RectangleF _segmentPieRect = RectangleF.Empty;
@@ -62,40 +88,57 @@ namespace ManagerUI.UI.Manager
         {
             _apiService = apiService;
             Dock = DockStyle.Fill;
-            BackColor = DialogHelper.BgColor;
+            BackColor = BgCanvas;
 
-            // Main Dashboard View
+            // ============================================================
+            // MAIN VERTICAL DASHBOARD VIEW
+            // ============================================================
             _pnlDashboardView = new Panel
             {
                 Dock = DockStyle.Fill,
-                BackColor = DialogHelper.BgColor,
-                Padding = new Padding(30, 20, 30, 24)
+                BackColor = BgCanvas,
+                Padding = new Padding(26, 20, 26, 20)
             };
 
-            var headerBar = new Panel { Dock = DockStyle.Top, Height = 52 };
-            headerBar.Controls.Add(new Label
+            var headerBar = new Panel
             {
-                Text = "Business Intelligence Dashboard",
-                Font = new Font("Segoe UI", 22f, FontStyle.Bold),
-                ForeColor = DialogHelper.TextColor,
-                Dock = DockStyle.Left,
-                AutoSize = true,
-                UseMnemonic = false
-            });
+                Dock = DockStyle.Top,
+                Height = 64,
+                Padding = new Padding(0, 0, 0, 8)
+            };
 
-            _btnRefresh = new Button
+            var pnlHeaderTitles = new Panel { Dock = DockStyle.Fill };
+            var lblTitle = new Label
             {
-                Text = "🔄 Refresh BI Data",
+                Text = "Manager Dashboard",
+                Font = new Font("Segoe UI", 20f, FontStyle.Bold),
+                ForeColor = CoffeeDark,
+                Dock = DockStyle.Top,
+                Height = 34,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+            var lblPageDesc = new Label
+            {
+                Text = "Monitor branch revenue, customer retention segments, top-selling products, and support activity.",
+                Font = new Font("Segoe UI", 9.5f),
+                ForeColor = CoffeeMuted,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.TopLeft,
+                UseMnemonic = false
+            };
+            pnlHeaderTitles.Controls.Add(lblPageDesc);
+            pnlHeaderTitles.Controls.Add(lblTitle);
+
+            var pnlHeaderActions = new Panel
+            {
                 Dock = DockStyle.Right,
-                Width = 160,
-                BackColor = DialogHelper.HeaderColor,
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-                Cursor = Cursors.Hand,
-                UseMnemonic = false
+                Width = 360,
+                Padding = new Padding(0, 6, 0, 10)
             };
-            _btnRefresh.FlatAppearance.BorderSize = 0;
+
+            _btnRefresh = CreateCompactActionButton("↻ Refresh Data", CoffeeDark, Color.White, 132, 34);
+            _btnRefresh.Dock = DockStyle.Right;
             _btnRefresh.Click += async (_, _) =>
             {
                 if (RefreshAllRequested != null) await RefreshAllRequested();
@@ -105,171 +148,200 @@ namespace ManagerUI.UI.Manager
             _lblStatus = new Label
             {
                 Text = string.Empty,
-                Dock = DockStyle.Right,
-                Width = 260,
+                Dock = DockStyle.Fill,
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Italic),
-                ForeColor = DialogHelper.TextMuted,
+                ForeColor = CoffeeMuted,
                 TextAlign = ContentAlignment.MiddleRight,
                 Padding = new Padding(0, 0, 12, 0),
                 UseMnemonic = false
             };
 
-            headerBar.Controls.Add(_lblStatus);
-            headerBar.Controls.Add(_btnRefresh);
+            pnlHeaderActions.Controls.Add(_lblStatus);
+            pnlHeaderActions.Controls.Add(_btnRefresh);
 
-            var tlpKpis = new TableLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                Height = 114,
-                ColumnCount = 4,
-                RowCount = 1,
-                Padding = new Padding(0, 6, 0, 8)
-            };
-            for (int i = 0; i < 4; i++)
-                tlpKpis.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+            headerBar.Controls.Add(pnlHeaderTitles);
+            headerBar.Controls.Add(pnlHeaderActions);
 
-            tlpKpis.Controls.Add(CreateKpiCard(
-                "Total Revenue",
-                "Click to inspect completed sales →",
-                DialogHelper.SuccessColor,
-                out _lblKpi1,
-                () => { ShowRevenueDrilldown(); return Task.CompletedTask; }), 0, 0);
-
-            tlpKpis.Controls.Add(CreateKpiCard(
-                "Customer Retention Rate",
-                "Click to inspect retention profiles →",
-                DialogHelper.HeaderColor,
-                out _lblKpi2,
-                () => { ShowRetentionAllCustomersDrilldown(); return Task.CompletedTask; }), 1, 0);
-
-            tlpKpis.Controls.Add(CreateKpiCard(
-                "VIP / Loyal Customers",
-                "Click to inspect VIP members →",
-                DialogHelper.PrimaryColor,
-                out _lblKpi3,
-                () => { ShowVipCustomersDrilldown(); return Task.CompletedTask; }), 2, 0);
-
-            tlpKpis.Controls.Add(CreateKpiCard(
-                "Inactive Customers",
-                "Click to inspect 30+ day inactive →",
-                DialogHelper.DangerColor,
-                out _lblKpi4,
-                () => { ShowInactiveCustomersDrilldown(); return Task.CompletedTask; }), 3, 0);
-
-            var lblSectionHint = new Label
-            {
-                Text = "📊 Business Performance & Customer Insights (Click any KPI card, graph, or individual bar/slice to inspect records • Scroll horizontally →)",
-                Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-                ForeColor = DialogHelper.TextColor,
-                Dock = DockStyle.Top,
-                Height = 32,
-                Padding = new Padding(0, 6, 0, 0),
-                UseMnemonic = false
-            };
-
-            var flpGraphs = new FlowLayoutPanel
+            _pnlScrollHost = new Panel
             {
                 Dock = DockStyle.Fill,
                 AutoScroll = true,
-                WrapContents = false,
-                FlowDirection = FlowDirection.LeftToRight,
-                BackColor = Color.FromArgb(236, 240, 246),
-                Padding = new Padding(12)
-            };
-            flpGraphs.MouseWheel += (_, e) =>
-            {
-                int nextX = Math.Max(0, -flpGraphs.AutoScrollPosition.X - e.Delta);
-                flpGraphs.AutoScrollPosition = new Point(nextX, 0);
+                BackColor = BgCanvas,
+                Padding = new Padding(0, 4, 6, 12)
             };
 
-            flpGraphs.Controls.Add(CreateGraphCard(
+            var stackContent = new Panel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = BgCanvas
+            };
+
+            // 1) KPI Section
+            _tlpKpis = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 118,
+                ColumnCount = 4,
+                RowCount = 1,
+                BackColor = BgCanvas,
+                Margin = new Padding(0, 0, 0, 14)
+            };
+            for (int i = 0; i < 4; i++)
+                _tlpKpis.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+
+            _kpiCards[0] = CreateKpiCard(
+                "TOTAL REVENUE",
+                "Inspect completed sales →",
+                AccentEmerald,
+                out _lblKpi1,
+                () => { ShowRevenueDrilldown(); return Task.CompletedTask; });
+
+            _kpiCards[1] = CreateKpiCard(
+                "RETENTION RATE",
+                "Inspect retention profiles →",
+                AccentGold,
+                out _lblKpi2,
+                () => { ShowRetentionAllCustomersDrilldown(); return Task.CompletedTask; });
+
+            _kpiCards[2] = CreateKpiCard(
+                "VIP / LOYAL CUSTOMERS",
+                "Inspect VIP members →",
+                AccentCaramel,
+                out _lblKpi3,
+                () => { ShowVipCustomersDrilldown(); return Task.CompletedTask; });
+
+            _kpiCards[3] = CreateKpiCard(
+                "INACTIVE CUSTOMERS",
+                "Inspect 30+ day inactive →",
+                AccentCoral,
+                out _lblKpi4,
+                () => { ShowInactiveCustomersDrilldown(); return Task.CompletedTask; });
+
+            for (int i = 0; i < 4; i++)
+                _tlpKpis.Controls.Add(_kpiCards[i], i, 0);
+
+            var lblSectionHint = new Label
+            {
+                Text = "Analytics & Customer Insights  •  Click any card, bar, or slice to drill down into records",
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                ForeColor = CoffeeDark,
+                Dock = DockStyle.Top,
+                Height = 30,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+
+            // 2) Balanced 2-Column x 3-Row Chart Grid
+            _tlpCharts = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 1090,
+                ColumnCount = 2,
+                RowCount = 3,
+                BackColor = BgCanvas,
+                Margin = new Padding(0, 4, 0, 0)
+            };
+            _tlpCharts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            _tlpCharts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            _tlpCharts.RowStyles.Add(new RowStyle(SizeType.Absolute, 360f));
+            _tlpCharts.RowStyles.Add(new RowStyle(SizeType.Absolute, 360f));
+            _tlpCharts.RowStyles.Add(new RowStyle(SizeType.Absolute, 360f));
+
+            _graphCards[0] = CreateGraphCard(
                 0,
-                "1. Monthly Sales Revenue Trend  ↗",
-                "Click any month point to inspect that month's sales, or click the card for all completed purchases.",
+                "Monthly Sales Revenue Trend",
+                "Click a month point to view that month's orders, or click the card for all sales.",
                 DrawMonthlySalesTrend,
                 HandleMonthlySalesChartClick,
                 GetMonthlySalesHoverText,
-                () => ShowRevenueDrilldown()));
+                () => ShowRevenueDrilldown());
 
-            flpGraphs.Controls.Add(CreateGraphCard(
+            _graphCards[1] = CreateGraphCard(
                 1,
-                "2. Top 5 Best-Selling Products  ↗",
-                "Click any product bar to inspect orders and catalog details for that item.",
+                "Top 5 Best-Selling Products",
+                "Click a product bar to inspect matching orders and menu catalog details.",
                 DrawTopProductsChart,
                 HandleTopProductsChartClick,
                 GetTopProductsHoverText,
-                () => ShowProductDrilldown(null, null)));
+                () => ShowProductDrilldown(null, null));
 
-            flpGraphs.Controls.Add(CreateGraphCard(
+            _graphCards[2] = CreateGraphCard(
                 2,
-                "3. Customer Retention Segments  ↗",
-                "Click any pie slice or legend item to view customers in that retention segment.",
+                "Customer Retention Segments",
+                "Click any slice or legend item to filter customers by retention segment.",
                 DrawCustomerSegmentsPie,
                 HandleCustomerSegmentChartClick,
                 GetSegmentHoverText,
-                ShowRetentionAllCustomersDrilldown));
+                ShowRetentionAllCustomersDrilldown);
 
-            flpGraphs.Controls.Add(CreateGraphCard(
+            _graphCards[3] = CreateGraphCard(
                 3,
-                "4. Top 5 High-Spending Customers  ↗",
-                "Click a customer bar to inspect their purchase records, or click the card for top spenders.",
+                "Top 5 High-Spending Customers",
+                "Click a customer bar to view their order history and loyalty balance.",
                 DrawTopSpendersChart,
                 HandleTopSpendersChartClick,
                 GetTopSpendersHoverText,
-                () => ShowTopSpenderDrilldown(null)));
+                () => ShowTopSpenderDrilldown(null));
 
-            flpGraphs.Controls.Add(CreateGraphCard(
+            _graphCards[4] = CreateGraphCard(
                 4,
-                "5. Payment Method Breakdown  ↗",
-                "Click any payment method bar to inspect payment records for that method.",
+                "Payment Method Breakdown",
+                "Click a payment method bar to inspect transactions for that payment type.",
                 DrawPaymentMethodsChart,
                 HandlePaymentMethodsChartClick,
                 GetPaymentMethodsHoverText,
-                () => ShowPaymentMethodDrilldown(null)));
+                () => ShowPaymentMethodDrilldown(null));
 
-            flpGraphs.Controls.Add(CreateGraphCard(
+            _graphCards[5] = CreateGraphCard(
                 5,
-                "6. Customer Support Tickets by Type  ↗",
-                "Click any ticket type bar to inspect support tickets for that category.",
+                "Support Tickets by Type",
+                "Click a ticket category bar to inspect customer inquiries and feedback.",
                 DrawSupportBreakdownChart,
                 HandleSupportChartClick,
                 GetSupportHoverText,
-                () => ShowSupportTypeDrilldown(null)));
+                () => ShowSupportTypeDrilldown(null));
 
-            _pnlDashboardView.Controls.AddRange(new Control[] { flpGraphs, lblSectionHint, tlpKpis, headerBar });
-            flpGraphs.BringToFront();
+            for (int i = 0; i < 6; i++)
+                _tlpCharts.Controls.Add(_graphCards[i], i % 2, i / 2);
 
-            // Drill-down Detail View
+            stackContent.Controls.Add(_tlpCharts);
+            stackContent.Controls.Add(lblSectionHint);
+            stackContent.Controls.Add(_tlpKpis);
+
+            _pnlScrollHost.Controls.Add(stackContent);
+            _pnlScrollHost.Resize += (_, _) => ApplyResponsiveGridLayout();
+            HandleCreated += (_, _) => ApplyResponsiveGridLayout();
+
+            _pnlDashboardView.Controls.Add(_pnlScrollHost);
+            _pnlDashboardView.Controls.Add(headerBar);
+
+            // ============================================================
+            // DRILL-DOWN DETAIL VIEW (LIGHT COFFEE THEME)
+            // ============================================================
             _pnlDrilldownView = new Panel
             {
                 Dock = DockStyle.Fill,
-                BackColor = DialogHelper.BgColor,
-                Padding = new Padding(30, 20, 30, 24),
+                BackColor = BgCanvas,
+                Padding = new Padding(26, 20, 26, 20),
                 Visible = false
             };
 
             var drillHeader = new Panel { Dock = DockStyle.Top, Height = 56 };
-            var btnBack = DialogHelper.CreateSecondaryButton("← Back to Dashboard", 175, 38);
+            var btnBack = CreateCompactActionButton("← Back to Dashboard", SurfaceCard, CoffeeDark, 162, 34, BorderWarm);
             btnBack.Dock = DockStyle.Left;
-            btnBack.UseMnemonic = false;
             btnBack.Click += (_, _) => ReturnToDashboard();
 
-            _btnOpenFullModule = DialogHelper.CreatePrimaryButton("Open Full Module ↗", 170, 38);
+            _btnOpenFullModule = CreateCompactActionButton("Open Full Module ↗", CoffeeDark, Color.White, 156, 34);
             _btnOpenFullModule.Dock = DockStyle.Right;
-            _btnOpenFullModule.UseMnemonic = false;
             _btnOpenFullModule.Visible = false;
             _btnOpenFullModule.Click += async (_, _) =>
             {
                 if (_currentFullModuleAction != null)
                 {
-                    try
-                    {
-                        await _currentFullModuleAction();
-                    }
-                    catch (Exception ex)
-                    {
-                        DialogHelper.ShowError(ex.Message);
-                    }
+                    try { await _currentFullModuleAction(); }
+                    catch (Exception ex) { DialogHelper.ShowError(ex.Message); }
                 }
             };
 
@@ -281,10 +353,10 @@ namespace ManagerUI.UI.Manager
             _lblDrillTitle = new Label
             {
                 Text = "Detailed Records",
-                Font = new Font("Segoe UI", 16f, FontStyle.Bold),
-                ForeColor = DialogHelper.TextColor,
+                Font = new Font("Segoe UI", 15f, FontStyle.Bold),
+                ForeColor = CoffeeDark,
                 Dock = DockStyle.Top,
-                Height = 30,
+                Height = 28,
                 TextAlign = ContentAlignment.MiddleLeft,
                 UseMnemonic = false
             };
@@ -292,7 +364,7 @@ namespace ManagerUI.UI.Manager
             {
                 Text = string.Empty,
                 Font = new Font("Segoe UI", 9f),
-                ForeColor = DialogHelper.TextMuted,
+                ForeColor = CoffeeMuted,
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft,
                 UseMnemonic = false
@@ -313,13 +385,16 @@ namespace ManagerUI.UI.Manager
             _txtDrillSearch = new TextBox
             {
                 Dock = DockStyle.Left,
-                Width = 280,
+                Width = 260,
                 Font = new Font("Segoe UI", 9.5f),
-                PlaceholderText = "🔍 Search within these records..."
+                BackColor = SurfaceCard,
+                ForeColor = CoffeeDark,
+                BorderStyle = BorderStyle.FixedSingle,
+                PlaceholderText = "Search within these records..."
             };
             _txtDrillSearch.TextChanged += (_, _) => ApplyDrilldownSearchFilter();
 
-            var btnClearDrillSearch = DialogHelper.CreateSecondaryButton("Clear", 75, 30);
+            var btnClearDrillSearch = CreateCompactActionButton("Clear", SurfaceCard, CoffeeDark, 68, 30, BorderWarm);
             btnClearDrillSearch.Dock = DockStyle.Left;
             btnClearDrillSearch.Click += (_, _) => _txtDrillSearch.Text = string.Empty;
 
@@ -328,14 +403,16 @@ namespace ManagerUI.UI.Manager
             var pnlBannerWrap = new Panel
             {
                 Dock = DockStyle.Fill,
-                BackColor = Color.FromArgb(254, 243, 199),
+                BackColor = SurfaceCard,
                 Padding = new Padding(12, 0, 12, 0)
             };
+            pnlBannerWrap.Paint += (_, e) => DrawRoundedBorder(e.Graphics, pnlBannerWrap.ClientRectangle, 8, BorderWarm);
+
             _lblDrillBanner = new Label
             {
                 Dock = DockStyle.Fill,
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(120, 53, 15),
+                ForeColor = CoffeeDark,
                 TextAlign = ContentAlignment.MiddleLeft,
                 UseMnemonic = false
             };
@@ -349,7 +426,7 @@ namespace ManagerUI.UI.Manager
             drillFilterBar.Controls.Add(spSearch);
             drillFilterBar.Controls.Add(_txtDrillSearch);
 
-            var pnlGridHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 4, 0, 0) };
+            var pnlGridHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0) };
             _gridDrilldown = DialogHelper.CreateCenteredGrid();
             _gridDrilldown.AutoGenerateColumns = true;
 
@@ -357,9 +434,9 @@ namespace ManagerUI.UI.Manager
             {
                 Text = "No matching database records found for this selection.",
                 Dock = DockStyle.Fill,
-                Font = new Font("Segoe UI", 11f, FontStyle.Italic),
-                ForeColor = DialogHelper.TextMuted,
-                BackColor = Color.White,
+                Font = new Font("Segoe UI", 10.5f, FontStyle.Italic),
+                ForeColor = CoffeeMuted,
+                BackColor = SurfaceCard,
                 TextAlign = ContentAlignment.MiddleCenter,
                 Visible = false,
                 UseMnemonic = false
@@ -376,6 +453,57 @@ namespace ManagerUI.UI.Manager
             Controls.Add(_pnlDashboardView);
         }
 
+        private void ApplyResponsiveGridLayout()
+        {
+            int availableWidth = Math.Max(400, _pnlScrollHost.ClientSize.Width - 16);
+
+            int kpiCols = availableWidth < 860 ? 2 : 4;
+            if (_tlpKpis.ColumnCount != kpiCols)
+            {
+                _tlpKpis.SuspendLayout();
+                _tlpKpis.Controls.Clear();
+                _tlpKpis.ColumnStyles.Clear();
+                _tlpKpis.RowStyles.Clear();
+
+                _tlpKpis.ColumnCount = kpiCols;
+                _tlpKpis.RowCount = kpiCols == 4 ? 1 : 2;
+                _tlpKpis.Height = kpiCols == 4 ? 118 : 232;
+
+                for (int c = 0; c < kpiCols; c++)
+                    _tlpKpis.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / kpiCols));
+                for (int r = 0; r < _tlpKpis.RowCount; r++)
+                    _tlpKpis.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / _tlpKpis.RowCount));
+
+                for (int i = 0; i < _kpiCards.Length; i++)
+                    _tlpKpis.Controls.Add(_kpiCards[i], i % kpiCols, i / kpiCols);
+
+                _tlpKpis.ResumeLayout();
+            }
+
+            int chartCols = availableWidth < 820 ? 1 : 2;
+            if (_tlpCharts.ColumnCount != chartCols)
+            {
+                _tlpCharts.SuspendLayout();
+                _tlpCharts.Controls.Clear();
+                _tlpCharts.ColumnStyles.Clear();
+                _tlpCharts.RowStyles.Clear();
+
+                _tlpCharts.ColumnCount = chartCols;
+                _tlpCharts.RowCount = chartCols == 2 ? 3 : 6;
+                _tlpCharts.Height = _tlpCharts.RowCount * 360;
+
+                for (int c = 0; c < chartCols; c++)
+                    _tlpCharts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / chartCols));
+                for (int r = 0; r < _tlpCharts.RowCount; r++)
+                    _tlpCharts.RowStyles.Add(new RowStyle(SizeType.Absolute, 360f));
+
+                for (int i = 0; i < _graphCards.Length; i++)
+                    _tlpCharts.Controls.Add(_graphCards[i], i % chartCols, i / chartCols);
+
+                _tlpCharts.ResumeLayout();
+            }
+        }
+
         public void ReturnToDashboard()
         {
             _pnlDrilldownView.Visible = false;
@@ -386,8 +514,8 @@ namespace ManagerUI.UI.Manager
         public async Task ReloadAsync(int inactiveThreshold = 30)
         {
             _btnRefresh.Enabled = false;
-            _lblStatus.ForeColor = DialogHelper.TextMuted;
-            _lblStatus.Text = "Loading BI data...";
+            _lblStatus.ForeColor = CoffeeMuted;
+            _lblStatus.Text = "Refreshing BI data...";
 
             try
             {
@@ -436,7 +564,6 @@ namespace ManagerUI.UI.Manager
                 _lblKpi3.Text = vipCount.ToString("N0");
                 _lblKpi4.Text = biDashboard.InactiveCustomers.ToString("N0");
 
-                // Cache detailed drill-down rows from actual database records
                 _purchaseRows = purchasesReport
                     .OrderByDescending(p => p.PurchaseDate)
                     .Select(p => new PurchaseDrillRow(
@@ -540,7 +667,6 @@ namespace ManagerUI.UI.Manager
                         t.Message ?? string.Empty))
                     .ToList();
 
-                // Build Chart Series
                 _monthlySalesSeries = validPurchases
                     .GroupBy(p => new { p.PurchaseDate.Year, p.PurchaseDate.Month })
                     .OrderBy(g => g.Key.Year).ThenBy(g => g.Key.Month)
@@ -565,11 +691,11 @@ namespace ManagerUI.UI.Manager
 
                 var palette = new[]
                 {
-                    Color.FromArgb(22, 163, 74),
-                    Color.FromArgb(2, 132, 199),
-                    Color.FromArgb(220, 38, 38),
-                    Color.FromArgb(245, 158, 11),
-                    Color.FromArgb(148, 163, 184)
+                    AccentEmerald,
+                    AccentSky,
+                    AccentCoral,
+                    AccentGold,
+                    Color.FromArgb(120, 113, 108)
                 };
 
                 _segmentSeries = biDashboard.CustomerSegmentation
@@ -597,12 +723,12 @@ namespace ManagerUI.UI.Manager
                 foreach (var canvas in _chartCanvases)
                     canvas?.Invalidate();
 
-                _lblStatus.ForeColor = DialogHelper.SuccessColor;
+                _lblStatus.ForeColor = AccentEmerald;
                 _lblStatus.Text = $"Updated {DateTime.Now:hh:mm:ss tt}";
             }
             catch (Exception ex)
             {
-                _lblStatus.ForeColor = DialogHelper.DangerColor;
+                _lblStatus.ForeColor = AccentCoral;
                 _lblStatus.Text = "Failed to refresh BI data";
                 System.Diagnostics.Debug.WriteLine($"LoadDashboardData error: {ex.Message}");
             }
@@ -747,9 +873,7 @@ namespace ManagerUI.UI.Manager
                     foreach (var p in matchingPurchases)
                         dt.Rows.Add(p.PurchaseId, p.PurchaseDate.ToString("yyyy-MM-dd hh:mm tt"), p.CustomerName, p.ProductSummary, p.Quantity, $"₱{p.TotalAmount:N2}");
 
-                    string priceInfo = productMeta != null
-                        ? $"Unit Price: ₱{productMeta.Price:N2}  |  "
-                        : string.Empty;
+                    string priceInfo = productMeta != null ? $"Unit Price: ₱{productMeta.Price:N2}  |  " : string.Empty;
                     string banner = $"{priceInfo}Matching Orders: {matchingPurchases.Count:N0}  |  Order Value: ₱{matchingPurchases.Sum(x => x.TotalAmount):N2}";
 
                     OpenDrilldown(
@@ -1133,7 +1257,7 @@ namespace ManagerUI.UI.Manager
         }
 
         // ============================================================
-        // CARD FACTORIES & CHART RENDERERS
+        // ROUNDED CARD FACTORIES & LIGHT COFFEE CHART RENDERERS
         // ============================================================
         private static string ResolveProductName(List<Product> products, int productId, string? existingName)
         {
@@ -1145,22 +1269,90 @@ namespace ManagerUI.UI.Manager
                 : (!string.IsNullOrWhiteSpace(existingName) ? existingName : $"Product #{productId}");
         }
 
+        private static Button CreateCompactActionButton(
+            string text,
+            Color backColor,
+            Color foreColor,
+            int width,
+            int height,
+            Color? borderColor = null)
+        {
+            var btn = new Button
+            {
+                Text = text,
+                Width = width,
+                Height = height,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = backColor,
+                ForeColor = foreColor,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                UseMnemonic = false
+            };
+            btn.FlatAppearance.BorderSize = borderColor.HasValue ? 1 : 0;
+            if (borderColor.HasValue)
+                btn.FlatAppearance.BorderColor = borderColor.Value;
+
+            Color hoverColor = backColor == SurfaceCard
+                ? SurfaceCardHover
+                : ControlPaint.Light(backColor, 0.14f);
+            btn.MouseEnter += (_, _) => { if (btn.Enabled) btn.BackColor = hoverColor; };
+            btn.MouseLeave += (_, _) => { if (btn.Enabled) btn.BackColor = backColor; };
+            return btn;
+        }
+
         private Panel CreateKpiCard(string title, string subtitle, Color accentColor, out Label valueLabel, Func<Task> onClick)
         {
-            var card = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Margin = new Padding(5), Padding = new Padding(12, 8, 12, 8), Cursor = Cursors.Hand };
-            card.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, card.ClientRectangle, Color.FromArgb(228, 232, 238), ButtonBorderStyle.Solid);
-
-            var topBar = new Panel { Dock = DockStyle.Top, Height = 4, BackColor = accentColor, Cursor = Cursors.Hand };
-            var lblTitle = new Label { Text = title, Font = new Font("Segoe UI", 9.2f, FontStyle.Bold), ForeColor = DialogHelper.TextMuted, Dock = DockStyle.Top, Height = 22, Padding = new Padding(0, 4, 0, 0), Cursor = Cursors.Hand, UseMnemonic = false };
-            valueLabel = new Label { Text = "0", Font = new Font("Segoe UI", 17f, FontStyle.Bold), ForeColor = DialogHelper.TextColor, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, Cursor = Cursors.Hand, UseMnemonic = false };
-            var lblSub = new Label { Text = subtitle, Font = new Font("Segoe UI", 8f), ForeColor = DialogHelper.TextMuted, Dock = DockStyle.Bottom, Height = 16, Cursor = Cursors.Hand, UseMnemonic = false };
-
-            card.Controls.AddRange(new Control[] { valueLabel, lblSub, lblTitle, topBar });
-
-            foreach (var ctrl in new Control[] { card, topBar, lblTitle, valueLabel, lblSub })
+            var card = new RoundedCardPanel
             {
-                ctrl.MouseEnter += (_, _) => card.BackColor = Color.FromArgb(250, 251, 253);
-                ctrl.MouseLeave += (_, _) => card.BackColor = Color.White;
+                Dock = DockStyle.Fill,
+                BackColor = SurfaceCard,
+                BorderColor = BorderWarm,
+                CornerRadius = 12,
+                Margin = new Padding(6),
+                Padding = new Padding(14, 10, 14, 10),
+                Cursor = Cursors.Hand
+            };
+
+            var topAccent = new Panel { Dock = DockStyle.Top, Height = 3, BackColor = accentColor, Cursor = Cursors.Hand };
+            var lblTitle = new Label
+            {
+                Text = title,
+                Font = new Font("Segoe UI", 8.2f, FontStyle.Bold),
+                ForeColor = CoffeeMuted,
+                Dock = DockStyle.Top,
+                Height = 22,
+                Padding = new Padding(0, 5, 0, 0),
+                Cursor = Cursors.Hand,
+                UseMnemonic = false
+            };
+            valueLabel = new Label
+            {
+                Text = "0",
+                Font = new Font("Segoe UI", 18f, FontStyle.Bold),
+                ForeColor = CoffeeDark,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand,
+                UseMnemonic = false
+            };
+            var lblSub = new Label
+            {
+                Text = subtitle,
+                Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+                ForeColor = AccentCaramel,
+                Dock = DockStyle.Bottom,
+                Height = 16,
+                Cursor = Cursors.Hand,
+                UseMnemonic = false
+            };
+
+            card.Controls.AddRange(new Control[] { valueLabel, lblSub, lblTitle, topAccent });
+
+            foreach (var ctrl in new Control[] { card, topAccent, lblTitle, valueLabel, lblSub })
+            {
+                ctrl.MouseEnter += (_, _) => card.BackColor = SurfaceCardHover;
+                ctrl.MouseLeave += (_, _) => card.BackColor = SurfaceCard;
                 ctrl.Click += async (_, _) => await onClick();
             }
 
@@ -1176,11 +1368,34 @@ namespace ManagerUI.UI.Manager
             Func<Point, string?> onChartHover,
             Action onCardClick)
         {
-            var container = new Panel { Width = 460, Height = 430, BackColor = Color.White, Margin = new Padding(0, 0, 14, 0), Padding = new Padding(14), Cursor = Cursors.Hand };
-            container.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, container.ClientRectangle, Color.FromArgb(228, 232, 238), ButtonBorderStyle.Solid);
+            var container = new RoundedCardPanel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = SurfaceCard,
+                BorderColor = BorderWarm,
+                CornerRadius = 14,
+                Margin = new Padding(6),
+                Padding = new Padding(14, 12, 14, 12),
+                Cursor = Cursors.Hand
+            };
 
-            var lblTitle = new Label { Text = title, Font = new Font("Segoe UI", 10.5f, FontStyle.Bold), ForeColor = DialogHelper.HeaderColor, Dock = DockStyle.Top, Height = 28, Cursor = Cursors.Hand, UseMnemonic = false };
-            var chartArea = new DoubleBufferedPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(250, 251, 253), Cursor = Cursors.Hand };
+            var lblTitle = new Label
+            {
+                Text = title + "  ↗",
+                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
+                ForeColor = CoffeeDark,
+                Dock = DockStyle.Top,
+                Height = 26,
+                Cursor = Cursors.Hand,
+                UseMnemonic = false
+            };
+
+            var chartArea = new DoubleBufferedPanel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = SurfaceInset,
+                Cursor = Cursors.Hand
+            };
             chartArea.Paint += drawEvent;
             chartArea.MouseClick += (_, e) =>
             {
@@ -1199,13 +1414,28 @@ namespace ManagerUI.UI.Manager
             chartArea.MouseLeave += (_, _) =>
             {
                 _lastTooltipText = string.Empty;
-                container.BackColor = Color.White;
+                container.BackColor = SurfaceCard;
             };
-            chartArea.MouseEnter += (_, _) => container.BackColor = Color.FromArgb(252, 250, 246);
+            chartArea.MouseEnter += (_, _) => container.BackColor = SurfaceCardHover;
             _chartCanvases[index] = chartArea;
 
-            var descBox = new Panel { Dock = DockStyle.Bottom, Height = 64, BackColor = Color.FromArgb(248, 250, 252), Padding = new Padding(8, 6, 8, 6), Cursor = Cursors.Hand };
-            var lblDesc = new Label { Text = "What this means: " + description, Font = new Font("Segoe UI", 8.5f), ForeColor = DialogHelper.TextMuted, Dock = DockStyle.Fill, Cursor = Cursors.Hand, UseMnemonic = false };
+            var descBox = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 44,
+                BackColor = SurfaceInset,
+                Padding = new Padding(10, 6, 10, 6),
+                Cursor = Cursors.Hand
+            };
+            var lblDesc = new Label
+            {
+                Text = description,
+                Font = new Font("Segoe UI", 8.2f),
+                ForeColor = CoffeeMuted,
+                Dock = DockStyle.Fill,
+                Cursor = Cursors.Hand,
+                UseMnemonic = false
+            };
             descBox.Controls.Add(lblDesc);
 
             container.Controls.AddRange(new Control[] { chartArea, descBox, lblTitle });
@@ -1213,8 +1443,8 @@ namespace ManagerUI.UI.Manager
 
             foreach (var ctrl in new Control[] { container, lblTitle, descBox, lblDesc })
             {
-                ctrl.MouseEnter += (_, _) => container.BackColor = Color.FromArgb(252, 250, 246);
-                ctrl.MouseLeave += (_, _) => container.BackColor = Color.White;
+                ctrl.MouseEnter += (_, _) => container.BackColor = SurfaceCardHover;
+                ctrl.MouseLeave += (_, _) => container.BackColor = SurfaceCard;
                 ctrl.Click += (_, _) => onCardClick();
             }
 
@@ -1234,8 +1464,8 @@ namespace ManagerUI.UI.Manager
                 return;
             }
 
-            var plot = new Rectangle(48, 18, p.Width - 68, p.Height - 44);
-            using var axisPen = new Pen(Color.FromArgb(210, 215, 222), 1);
+            var plot = new Rectangle(42, 22, p.Width - 62, p.Height - 48);
+            using var axisPen = new Pen(BorderWarm, 1);
             g.DrawLine(axisPen, plot.Left, plot.Bottom, plot.Right, plot.Bottom);
             g.DrawLine(axisPen, plot.Left, plot.Top, plot.Left, plot.Bottom);
 
@@ -1244,17 +1474,22 @@ namespace ManagerUI.UI.Manager
                 _monthlySalesSeries.Count == 1
                     ? plot.Left + plot.Width / 2f
                     : plot.Left + (float)idx / (_monthlySalesSeries.Count - 1) * plot.Width,
-                plot.Bottom - (float)(item.Value / maxVal) * (plot.Height - 16)
+                plot.Bottom - (float)(item.Value / maxVal) * (plot.Height - 18)
             )).ToList();
 
             if (pts.Count >= 2)
             {
-                using var linePen = new Pen(DialogHelper.HeaderColor, 2.5f);
+                using var linePen = new Pen(AccentGold, 2.5f);
                 g.DrawLines(linePen, pts.ToArray());
             }
 
-            using var dotBrush = new SolidBrush(DialogHelper.PrimaryColor);
+            using var dotBrush = new SolidBrush(AccentCaramel);
+            using var ringPen = new Pen(Color.White, 1.5f);
+            using var valBrush = new SolidBrush(CoffeeDark);
+            using var lblBrush = new SolidBrush(CoffeeMuted);
             using var font = new Font("Segoe UI", 8f);
+            using var valFont = new Font("Segoe UI", 8f, FontStyle.Bold);
+
             float halfBand = _monthlySalesSeries.Count > 1
                 ? Math.Max(18f, (float)plot.Width / (_monthlySalesSeries.Count - 1) / 2f)
                 : plot.Width / 2f;
@@ -1262,8 +1497,9 @@ namespace ManagerUI.UI.Manager
             for (int i = 0; i < pts.Count; i++)
             {
                 g.FillEllipse(dotBrush, pts[i].X - 5f, pts[i].Y - 5f, 10, 10);
-                g.DrawString($"₱{_monthlySalesSeries[i].Value:N0}", font, Brushes.Black, pts[i].X - 20, pts[i].Y - 18);
-                g.DrawString(_monthlySalesSeries[i].Label, font, Brushes.DimGray, pts[i].X - 18, plot.Bottom + 6);
+                g.DrawEllipse(ringPen, pts[i].X - 5f, pts[i].Y - 5f, 10, 10);
+                g.DrawString($"₱{_monthlySalesSeries[i].Value:N0}", valFont, valBrush, pts[i].X - 22, pts[i].Y - 20);
+                g.DrawString(_monthlySalesSeries[i].Label, font, lblBrush, pts[i].X - 18, plot.Bottom + 6);
 
                 var hitRect = new RectangleF(pts[i].X - halfBand, plot.Top, halfBand * 2f, plot.Height + 24);
                 _monthlyHitTargets.Add((hitRect, _monthlySalesSeries[i].Year, _monthlySalesSeries[i].Month, _monthlySalesSeries[i].Label));
@@ -1275,7 +1511,7 @@ namespace ManagerUI.UI.Manager
             if (sender is not Panel p) return;
             _topProductHitTargets.Clear();
             var simpleSeries = _topProductsSeries.Select(x => (x.Label, x.Value)).ToList();
-            var rects = DrawVerticalBars(e.Graphics, p, simpleSeries, DialogHelper.PrimaryColor, false);
+            var rects = DrawVerticalBars(e.Graphics, p, simpleSeries, AccentGold, false);
             for (int i = 0; i < rects.Count && i < _topProductsSeries.Count; i++)
                 _topProductHitTargets.Add((rects[i], _topProductsSeries[i].ProductId, _topProductsSeries[i].Label));
         }
@@ -1295,16 +1531,18 @@ namespace ManagerUI.UI.Manager
                 return;
             }
 
-            int dia = Math.Min(p.Height - 30, (p.Width / 2) - 18);
+            int dia = Math.Min(p.Height - 28, (p.Width / 2) - 20);
             if (dia < 40) return;
 
-            var pieRect = new Rectangle(16, (p.Height - dia) / 2, dia, dia);
+            var pieRect = new Rectangle(18, (p.Height - dia) / 2, dia, dia);
             _segmentPieRect = pieRect;
 
             float startAngle = -90f;
-            int legendX = pieRect.Right + 16;
-            int legendY = 26;
+            int legendX = pieRect.Right + 18;
+            int legendY = 24;
             using var font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            using var textBrush = new SolidBrush(CoffeeDark);
+            using var borderPen = new Pen(SurfaceInset, 1.5f);
 
             foreach (var seg in _segmentSeries)
             {
@@ -1313,18 +1551,18 @@ namespace ManagerUI.UI.Manager
                 if (sweep > 0)
                 {
                     g.FillPie(brush, pieRect, startAngle, sweep);
-                    g.DrawPie(Pens.White, pieRect, startAngle, sweep);
+                    g.DrawPie(borderPen, pieRect, startAngle, sweep);
                 }
 
                 g.FillRectangle(brush, legendX, legendY + 3, 12, 12);
                 int pct = (int)Math.Round((seg.Value / total) * 100);
                 string legendText = $"{seg.Label}: {seg.Value:0} ({pct}%)";
-                g.DrawString(legendText, font, Brushes.Black, legendX + 18, legendY);
+                g.DrawString(legendText, font, textBrush, legendX + 18, legendY);
 
                 var legendRect = new RectangleF(legendX, legendY - 2, Math.Max(120, p.Width - legendX - 8), 24);
                 _segmentHitTargets.Add((startAngle, sweep, legendRect, seg.Label));
 
-                legendY += 32;
+                legendY += 30;
                 startAngle += sweep;
             }
         }
@@ -1333,7 +1571,7 @@ namespace ManagerUI.UI.Manager
         {
             if (sender is not Panel p) return;
             _topSpenderHitTargets.Clear();
-            var rects = DrawVerticalBars(e.Graphics, p, _topSpendersSeries, DialogHelper.SuccessColor, true);
+            var rects = DrawVerticalBars(e.Graphics, p, _topSpendersSeries, AccentEmerald, true);
             for (int i = 0; i < rects.Count && i < _topSpendersSeries.Count; i++)
                 _topSpenderHitTargets.Add((rects[i], _topSpendersSeries[i].Label));
         }
@@ -1342,7 +1580,7 @@ namespace ManagerUI.UI.Manager
         {
             if (sender is not Panel p) return;
             _paymentMethodHitTargets.Clear();
-            var rects = DrawVerticalBars(e.Graphics, p, _paymentMethodSeries, Color.FromArgb(2, 132, 199), false);
+            var rects = DrawVerticalBars(e.Graphics, p, _paymentMethodSeries, AccentSky, false);
             for (int i = 0; i < rects.Count && i < _paymentMethodSeries.Count; i++)
                 _paymentMethodHitTargets.Add((rects[i], _paymentMethodSeries[i].Label));
         }
@@ -1351,7 +1589,7 @@ namespace ManagerUI.UI.Manager
         {
             if (sender is not Panel p) return;
             _supportTypeHitTargets.Clear();
-            var rects = DrawVerticalBars(e.Graphics, p, _supportTypeSeries, DialogHelper.HeaderColor, false);
+            var rects = DrawVerticalBars(e.Graphics, p, _supportTypeSeries, AccentCaramel, false);
             for (int i = 0; i < rects.Count && i < _supportTypeSeries.Count; i++)
                 _supportTypeHitTargets.Add((rects[i], _supportTypeSeries[i].Label));
         }
@@ -1372,16 +1610,18 @@ namespace ManagerUI.UI.Manager
                 return hitRects;
             }
 
-            var plot = new Rectangle(36, 22, p.Width - 52, p.Height - 62);
-            using var axisPen = new Pen(Color.FromArgb(210, 215, 222), 1);
+            var plot = new Rectangle(32, 22, p.Width - 48, p.Height - 58);
+            using var axisPen = new Pen(BorderWarm, 1);
             g.DrawLine(axisPen, plot.Left, plot.Bottom, plot.Right, plot.Bottom);
             g.DrawLine(axisPen, plot.Left, plot.Top, plot.Left, plot.Bottom);
 
             decimal maxVal = Math.Max(1m, items.Max(x => x.Value));
             float slotW = (float)plot.Width / items.Count;
-            float barW = Math.Min(42f, slotW * 0.55f);
+            float barW = Math.Min(38f, slotW * 0.52f);
 
             using var brush = new SolidBrush(barColor);
+            using var valBrush = new SolidBrush(CoffeeDark);
+            using var lblBrush = new SolidBrush(CoffeeMuted);
             using var font = new Font("Segoe UI", 7.6f);
             using var valFont = new Font("Segoe UI", 8f, FontStyle.Bold);
             using var sfCenter = new StringFormat { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
@@ -1396,10 +1636,10 @@ namespace ManagerUI.UI.Manager
                 g.FillRectangle(brush, x, y, barW, Math.Max(3f, h));
 
                 string valText = isCurrency ? $"₱{items[i].Value:N0}" : items[i].Value.ToString("0");
-                g.DrawString(valText, valFont, Brushes.Black, new RectangleF(slotLeft, y - 18, slotW, 16), sfCenter);
-                g.DrawString(items[i].Label, font, Brushes.DimGray, new RectangleF(slotLeft + 2, plot.Bottom + 4, slotW - 4, 28), sfCenter);
+                g.DrawString(valText, valFont, valBrush, new RectangleF(slotLeft, y - 18, slotW, 16), sfCenter);
+                g.DrawString(items[i].Label, font, lblBrush, new RectangleF(slotLeft + 2, plot.Bottom + 4, slotW - 4, 26), sfCenter);
 
-                hitRects.Add(new RectangleF(slotLeft, plot.Top, slotW, plot.Height + 32));
+                hitRects.Add(new RectangleF(slotLeft, plot.Top, slotW, plot.Height + 30));
             }
 
             return hitRects;
@@ -1408,8 +1648,30 @@ namespace ManagerUI.UI.Manager
         private static void DrawEmptyState(Graphics g, Panel p, string msg)
         {
             using var f = new Font("Segoe UI", 9.5f, FontStyle.Italic);
+            using var brush = new SolidBrush(CoffeeMuted);
             var sz = g.MeasureString(msg, f);
-            g.DrawString(msg, f, Brushes.Gray, (p.Width - sz.Width) / 2f, (p.Height - sz.Height) / 2f);
+            g.DrawString(msg, f, brush, (p.Width - sz.Width) / 2f, (p.Height - sz.Height) / 2f);
+        }
+
+        private static void DrawRoundedBorder(Graphics g, Rectangle bounds, int radius, Color borderColor)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new Rectangle(bounds.X, bounds.Y, bounds.Width - 1, bounds.Height - 1);
+            using var path = CreateRoundedPath(rect, radius);
+            using var pen = new Pen(borderColor, 1f);
+            g.DrawPath(pen, path);
+        }
+
+        private static GraphicsPath CreateRoundedPath(Rectangle rect, int radius)
+        {
+            int d = radius * 2;
+            var path = new GraphicsPath();
+            path.AddArc(rect.X, rect.Y, d, d, 180, 90);
+            path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
+            path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+            path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
         }
 
         protected override void Dispose(bool disposing)
@@ -1422,6 +1684,27 @@ namespace ManagerUI.UI.Manager
         private sealed class DoubleBufferedPanel : Panel
         {
             public DoubleBufferedPanel() { DoubleBuffered = true; ResizeRedraw = true; }
+        }
+
+        private sealed class RoundedCardPanel : Panel
+        {
+            [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+            public int CornerRadius { get; set; } = 12;
+
+            [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+            public Color BorderColor { get; set; } = BorderWarm;
+
+            public RoundedCardPanel()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                DrawRoundedBorder(e.Graphics, ClientRectangle, CornerRadius, BorderColor);
+            }
         }
 
         private sealed record PurchaseDrillRow(

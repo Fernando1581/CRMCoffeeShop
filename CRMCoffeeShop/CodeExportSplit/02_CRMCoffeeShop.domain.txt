@@ -1,0 +1,387 @@
+﻿================================================================================
+FILE: CRMCoffeeShop.Domain\Class1.cs
+================================================================================
+namespace CRMCoffeeShop.Domain
+{
+    public class Class1
+    {
+
+    }
+}
+
+
+================================================================================
+FILE: CRMCoffeeShop.Domain\CRMCoffeeShop.domain.csproj
+================================================================================
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>
+
+
+================================================================================
+FILE: CRMCoffeeShop.Domain\entities\AdminEntities.cs
+================================================================================
+using System;
+
+namespace CRMCoffeeShop.domain.entities
+{
+    public class AppUser : SyncableEntity
+    {
+        public int AppUserId { get; set; }
+        public string Username { get; set; } = string.Empty;
+        public string FullName { get; set; } = string.Empty;
+        public string PasswordHash { get; set; } = string.Empty;
+        public string Role { get; set; } = "Staff"; // Super Admin, Admin, Manager, Staff
+        public string? TenantCode { get; set; } // Null only for Super Admin; required for Admin, Manager, Staff
+        public bool IsActive { get; set; } = true;
+        public bool IsArchived { get; set; }
+        public DateTime? ArchivedAt { get; set; }
+        public string? ArchiveReason { get; set; }
+    }
+
+    public class FunctionRoom : SyncableEntity
+    {
+        public int FunctionRoomId { get; set; }
+        public string RoomName { get; set; } = string.Empty;
+        public int Capacity { get; set; }
+        public string Status { get; set; } = "Available";
+        public bool IsArchived { get; set; }
+        public DateTime? ArchivedAt { get; set; }
+        public string? ArchiveReason { get; set; }
+    }
+
+    public class SystemSetting
+    {
+        public int SystemSettingId { get; set; }
+        public string SettingKey { get; set; } = string.Empty;
+        public string SettingValue { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+        public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Domain\entities\AuditLogs.cs
+================================================================================
+using System;
+
+namespace CRMCoffeeShop.domain.entities
+{
+    public class AuditLog : SyncableEntity
+    {
+        public int AuditLogId { get; set; }
+        public string TenantCode { get; set; } = string.Empty;
+        public string EntityType { get; set; } = string.Empty;
+        public int EntityId { get; set; }
+        public string EntityName { get; set; } = string.Empty;
+        public string Action { get; set; } = string.Empty;
+        public string Reason { get; set; } = string.Empty;
+        public string? PreviousValues { get; set; }
+        public string? UpdatedValues { get; set; }
+        public string PerformedBy { get; set; } = "System";
+        public string ActorRole { get; set; } = "System";
+        public DateTime PerformedAt { get; set; } = DateTime.UtcNow;
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Domain\entities\Company.cs
+================================================================================
+using System;
+
+namespace CRMCoffeeShop.domain.entities
+{
+    public class Company
+    {
+        public int CompanyId { get; set; }
+
+        public string CompanyCode { get; set; } = string.Empty;
+
+        public string CompanyName { get; set; } = string.Empty;
+
+        public bool IsActive { get; set; } = true;
+
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Domain\entities\CompanyDatabase.cs
+================================================================================
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace CRMCoffeeShop.domain.entities
+{
+    public class CompanyDatabase
+    {
+        public int CompanyDatabaseId { get; set; }
+
+        public int CompanyId { get; set; }
+
+        public string ServerName { get; set; } = string.Empty;
+
+        public string DatabaseName { get; set; } = string.Empty;
+
+        public bool IsActive { get; set; } = true;
+
+        public Company? Company { get; set; }
+    }
+}
+
+
+================================================================================
+FILE: CRMCoffeeShop.Domain\entities\Customer.cs
+================================================================================
+using System;
+using System.Collections.Generic;
+
+namespace CRMCoffeeShop.domain.entities
+{
+    public class Customer : SyncableEntity
+    {
+        public int CustomerId { get; set; }
+        public string FirstName { get; set; } = string.Empty;
+        public string? MiddleName { get; set; }
+        public string LastName { get; set; } = string.Empty;
+        public string EmailAddress { get; set; } = string.Empty;
+        public int LoyaltyPoints { get; set; } = 0;
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public bool IsArchived { get; set; }
+        public DateTime? ArchivedAt { get; set; }
+        public string? ArchiveReason { get; set; }
+        public string? ArchivedBy { get; set; }
+        public string FullName => $"{FirstName} {MiddleName} {LastName}".Replace("  ", " ").Trim();
+        public ICollection<Purchase> Purchases { get; set; } = new List<Purchase>();
+        public ICollection<Payment> Payments { get; set; } = new List<Payment>();
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Domain\entities\CustomerSupport.cs
+================================================================================
+using System;
+
+namespace CRMCoffeeShop.domain.entities
+{
+    public class CustomerSupport : SyncableEntity
+    {
+        public int CustomerSupportId { get; set; }
+        public string CustomerName { get; set; } = string.Empty;
+        public string Type { get; set; } = "Inquiry";
+        public string Message { get; set; } = string.Empty;
+        public string Status { get; set; } = "Pending";
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public DateTime? ResolvedAt { get; set; }
+
+        public bool IsArchived { get; set; }
+        public DateTime? ArchivedAt { get; set; }
+        public string? ArchiveReason { get; set; }
+        public string? ArchivedBy { get; set; }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Domain\entities\Payment.cs
+================================================================================
+using System;
+
+namespace CRMCoffeeShop.domain.entities
+{
+    public class Payment : SyncableEntity
+    {
+        public int PaymentId { get; set; }
+        public string TransactionId { get; set; } = string.Empty;
+        public int PurchaseId { get; set; }
+        public int CustomerId { get; set; }
+        public decimal AmountPaid { get; set; }
+        public string PaymentMethod { get; set; } = "Cash";
+        public DateTime PaymentDate { get; set; } = DateTime.UtcNow;
+        public string Status { get; set; } = "Completed";
+        public string? Notes { get; set; }
+
+        // Audit metadata
+        public string RecordedBy { get; set; } = "System";
+        public string? LastModifiedBy { get; set; }
+        public DateTime? LastModifiedAt { get; set; }
+        public string? LastActionReason { get; set; }
+
+        public Purchase? Purchase { get; set; }
+        public Customer? Customer { get; set; }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Domain\entities\Product.cs
+================================================================================
+using System;
+
+namespace CRMCoffeeShop.domain.entities
+{
+    public class Product : SyncableEntity
+    {
+        public int ProductId { get; set; }
+        public string ProductCode { get; set; } = string.Empty;
+        public string ProductName { get; set; } = string.Empty;
+        public string Category { get; set; } = "Beverage";
+        public decimal UnitPrice { get; set; }
+        public bool IsActive { get; set; } = true;
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+        public bool IsArchived { get; set; }
+        public DateTime? ArchivedAt { get; set; }
+        public string? ArchiveReason { get; set; }
+        public string? ArchivedBy { get; set; }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Domain\entities\Promotion.cs
+================================================================================
+using System;
+using System.Collections.Generic;
+
+namespace CRMCoffeeShop.domain.entities
+{
+    public class Promotion : SyncableEntity
+    {
+        public int PromotionId { get; set; }
+        public string PromoName { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+        public string DiscountDisplay { get; set; } = string.Empty;
+        public decimal DiscountPercent { get; set; }
+        public string TargetSegment { get; set; } = "All"; // All, New, Regular, High-Value, Inactive
+        public DateTime StartDate { get; set; } = DateTime.UtcNow.Date;
+        public DateTime EndDate { get; set; } = DateTime.UtcNow.Date.AddDays(30);
+        public bool IsActive { get; set; } = true;
+        public bool IsArchived { get; set; }
+        public DateTime? ArchivedAt { get; set; }
+        public string? ArchiveReason { get; set; }
+        public ICollection<PromotionAssignment> Assignments { get; set; } = new List<PromotionAssignment>();
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Domain\entities\Purchase.cs
+================================================================================
+using System;
+using System.Collections.Generic;
+
+namespace CRMCoffeeShop.domain.entities
+{
+    public class Purchase : SyncableEntity
+    {
+        public int PurchaseId { get; set; }
+        public int CustomerId { get; set; }
+        public DateTime PurchaseDate { get; set; } = DateTime.UtcNow;
+        public decimal TotalAmount { get; set; }
+        public string PaymentMethod { get; set; } = "Cash";
+        public int PointsEarned { get; set; }
+        public bool IsArchived { get; set; }
+        public DateTime? ArchivedAt { get; set; }
+        public string? ArchiveReason { get; set; }
+        public string? ArchivedBy { get; set; }
+        public Customer? Customer { get; set; }
+        public ICollection<PurchaseItem> PurchaseItems { get; set; } = new List<PurchaseItem>();
+        public ICollection<Payment> Payments { get; set; } = new List<Payment>();
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Domain\entities\PurchaseItem.cs
+================================================================================
+namespace CRMCoffeeShop.domain.entities
+{
+    public class PurchaseItem : SyncableEntity
+    {
+        public int PurchaseItemId { get; set; }
+        public int PurchaseId { get; set; }
+        public int ProductId { get; set; }
+        public string ProductName { get; set; } = string.Empty;
+        public int Quantity { get; set; }
+        public decimal UnitPrice { get; set; }
+        public decimal SubTotal { get; set; }
+
+        public Purchase? Purchase { get; set; }
+        public Product? Product { get; set; }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Domain\entities\RetentionEntities.cs
+================================================================================
+using System;
+
+namespace CRMCoffeeShop.domain.entities
+{
+    public class LoyaltyReward : SyncableEntity
+    {
+        public int LoyaltyRewardId { get; set; }
+        public string RewardName { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+        public int PointsRequired { get; set; }
+        public string RewardValueDisplay { get; set; } = string.Empty;
+        public bool IsActive { get; set; } = true;
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    }
+
+    public class RewardRedemption : SyncableEntity
+    {
+        public int RewardRedemptionId { get; set; }
+        public int CustomerId { get; set; }
+        public int LoyaltyRewardId { get; set; }
+        public string RewardName { get; set; } = string.Empty;
+        public int PointsUsed { get; set; }
+        public DateTime RedeemedAt { get; set; } = DateTime.UtcNow;
+        public string RedeemedBy { get; set; } = "System";
+
+        public Customer? Customer { get; set; }
+        public LoyaltyReward? LoyaltyReward { get; set; }
+    }
+
+    public class PromotionAssignment : SyncableEntity
+    {
+        public int PromotionAssignmentId { get; set; }
+        public int PromotionId { get; set; }
+        public int CustomerId { get; set; }
+        public DateTime AssignedAt { get; set; } = DateTime.UtcNow;
+        public string AssignedBy { get; set; } = "System";
+        public bool HasPurchasedAfter { get; set; }
+        public int? ResultingPurchaseId { get; set; }
+        public DateTime? ResultingPurchaseDate { get; set; }
+
+        public Promotion? Promotion { get; set; }
+        public Customer? Customer { get; set; }
+    }
+
+    public class BiActionRecord : SyncableEntity
+    {
+        public int BiActionRecordId { get; set; }
+        public string ActionKey { get; set; } = string.Empty;
+        public string Status { get; set; } = "Pending"; // Pending, In Progress, Completed
+        public string UpdatedBy { get; set; } = "System";
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.Domain\entities\SyncableEntity.cs
+================================================================================
+using System;
+
+namespace CRMCoffeeShop.domain.entities
+{
+    public abstract class SyncableEntity
+    {
+        public Guid SyncId { get; set; } = Guid.NewGuid();
+        public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+        public bool IsSynced { get; set; } = false;
+    }
+}
+

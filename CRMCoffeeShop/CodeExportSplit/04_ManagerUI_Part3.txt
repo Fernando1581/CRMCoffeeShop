@@ -1,0 +1,194 @@
+﻿================================================================================
+FILE: ManagerUI\UI\SuperAdmin\SuperAdminForm.cs
+================================================================================
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using ManagerUI.Services;
+using ManagerUI.UI.Shared;
+
+namespace ManagerUI.UI.SuperAdmin
+{
+    public partial class SuperAdminForm : Form
+    {
+        private readonly ApiService _apiService;
+        private readonly string _user;
+        private readonly string _tenant;
+
+        private Panel? _pnlMainContent;
+        private SuperAdminSettingsViewControl _settingsView = null!;
+        private SuperAdminAccountsViewControl _accountsView = null!;
+        private SuperAdminBranchesViewControl _branchesView = null!;
+        private AuditLogsViewControl _auditView = null!;
+
+        private readonly Color _sidebarColor = Color.FromArgb(30, 41, 59);
+        private readonly Color _primaryColor = Color.FromArgb(239, 68, 68);
+
+        public SuperAdminForm(ApiService apiService)
+        {
+            _apiService = apiService;
+            _user = apiService.Username;
+            _tenant = apiService.TenantCode;
+            SetupUI();
+            _ = LoadAllAsync();
+        }
+
+        public SuperAdminForm(string username, string tenantCode = "TenantA")
+            : this(new ApiService(tenantCode, username, "Super Admin")) { }
+
+        private async Task LoadAllAsync()
+        {
+            await _settingsView.ReloadAsync();
+            await _accountsView.ReloadAsync();
+            await _branchesView.ReloadAsync();
+            await _auditView.ReloadAsync();
+        }
+
+        private void SetupUI()
+        {
+            Text = $"Kopi & Co - Super Admin System Control ({_user})";
+            DialogHelper.ApplyStandardWindowSize(this);
+            BackColor = DialogHelper.BgColor;
+            Font = new Font("Segoe UI", 10f);
+
+            var pnlSidebar = new Panel { Dock = DockStyle.Left, Width = 250, BackColor = _sidebarColor };
+            Controls.Add(pnlSidebar);
+            pnlSidebar.Controls.Add(new Label { Text = "Kopi & Co", Font = new Font("Segoe UI", 18f, FontStyle.Bold), ForeColor = Color.White, Location = new Point(25, 22), AutoSize = true });
+            pnlSidebar.Controls.Add(new Label { Text = "SUPER ADMIN CONTROL", Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), ForeColor = _primaryColor, Location = new Point(27, 56), AutoSize = true });
+
+            var btnFirst = DialogHelper.CreateSidebarButton(pnlSidebar, "⚙️  System & Sync Settings", 120, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_settingsView); await _settingsView.ReloadAsync(); }, 48);
+            DialogHelper.CreateSidebarButton(pnlSidebar, "👤  Manage Accounts", 175, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_accountsView); await _accountsView.ReloadAsync(); }, 48);
+            DialogHelper.CreateSidebarButton(pnlSidebar, "🏢  Tenant Databases", 230, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_branchesView); await _branchesView.ReloadAsync(); }, 48);
+            DialogHelper.CreateSidebarButton(pnlSidebar, "📋  Audit Logs", 285, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_auditView); await _auditView.ReloadAsync(); }, 48);
+
+            var btnLogout = new Button { Text = "🚪 Logout", Dock = DockStyle.Bottom, Height = 48, FlatStyle = FlatStyle.Flat, BackColor = _sidebarColor, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(30, 0, 0, 0) };
+            btnLogout.FlatAppearance.BorderSize = 0;
+            btnLogout.Click += (_, _) => Close();
+            pnlSidebar.Controls.Add(btnLogout);
+
+            _pnlMainContent = new Panel { Dock = DockStyle.Fill };
+            Controls.Add(_pnlMainContent);
+            _pnlMainContent.BringToFront();
+
+            _settingsView = new SuperAdminSettingsViewControl(_apiService, _tenant);
+            _accountsView = new SuperAdminAccountsViewControl(_apiService);
+            _branchesView = new SuperAdminBranchesViewControl(_apiService);
+            _auditView = new AuditLogsViewControl(_apiService, "System & Tenant Support Logs");
+
+            _pnlMainContent.Controls.AddRange(new Control[] { _settingsView, _accountsView, _branchesView, _auditView });
+            DialogHelper.ActivateSidebarButton(pnlSidebar, btnFirst, _sidebarColor, _primaryColor);
+            ShowView(_settingsView);
+        }
+
+        private void ShowView(UserControl target)
+        {
+            if (_pnlMainContent == null) return;
+            foreach (Control c in _pnlMainContent.Controls)
+                c.Visible = c == target;
+            target.BringToFront();
+        }
+    }
+}
+
+================================================================================
+FILE: ManagerUI\UI\SuperAdmin\SuperAdminSettingsViewControl.cs
+================================================================================
+using System;
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using CRMCoffeeShop.domain.entities;
+using ManagerUI.Services;
+using ManagerUI.UI.Shared;
+
+namespace ManagerUI.UI.SuperAdmin
+{
+    public class SuperAdminSettingsViewControl : UserControl
+    {
+        private readonly ApiService _apiService;
+        private readonly string _tenant;
+        private readonly Label _lblCloudStatus;
+        private readonly DataGridView _gridSettings;
+
+        public SuperAdminSettingsViewControl(ApiService apiService, string tenant)
+        {
+            _apiService = apiService;
+            _tenant = tenant;
+            Dock = DockStyle.Fill;
+            BackColor = DialogHelper.BgColor;
+
+            var tlp = DialogHelper.CreatePageLayout("System Settings & Cloud Synchronization", out var toolbar);
+            _lblCloudStatus = new Label { Text = "Checking local & cloud status...", Location = new Point(0, 10), AutoSize = true, Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = DialogHelper.TextColor };
+            var btnSyncNow = DialogHelper.CreatePrimaryButton("☁ Sync Local DB to Cloud", 210, 38);
+            btnSyncNow.Dock = DockStyle.Right;
+            btnSyncNow.Click += async (_, _) =>
+            {
+                btnSyncNow.Enabled = false;
+                Cursor = Cursors.WaitCursor;
+                _lblCloudStatus.Text = "Syncing Master & all local branch databases to MonsterASP Cloud...";
+                try
+                {
+                    var res = await _apiService.RunSyncAsync();
+                    if (res.IsCloudReachable)
+                        DialogHelper.ShowSuccess(res.Message, "Cloud Sync Completed");
+                    else
+                        DialogHelper.ShowError(res.Message, "Cloud Sync Failed");
+
+                    await ReloadAsync();
+                }
+                catch (Exception ex)
+                {
+                    DialogHelper.ShowError($"Cloud sync failed: {ex.Message}", "Cloud Sync Error");
+                }
+                finally
+                {
+                    Cursor = Cursors.Default;
+                    btnSyncNow.Enabled = true;
+                }
+            };
+            toolbar.Controls.AddRange(new Control[] { _lblCloudStatus, btnSyncNow });
+
+            _gridSettings = DialogHelper.CreateCenteredGrid();
+            _gridSettings.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "SettingKey", HeaderText = "Parameter Key", FillWeight = 28 });
+            _gridSettings.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "SettingValue", HeaderText = "Current Value", FillWeight = 18 });
+            _gridSettings.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Description", HeaderText = "Description", FillWeight = 44 });
+            _gridSettings.Columns.Add(new DataGridViewButtonColumn { Name = "colEdit", HeaderText = "Edit", Text = "✏️", UseColumnTextForButtonValue = true, FillWeight = 10 });
+
+            _gridSettings.CellContentClick += async (_, e) =>
+            {
+                if (e.RowIndex >= 0 && _gridSettings.Columns[e.ColumnIndex].Name == "colEdit" &&
+                    _gridSettings.Rows[e.RowIndex].DataBoundItem is SystemSetting setting)
+                {
+                    using var modal = DialogHelper.CreateStandardModal($"Edit {setting.SettingKey}", 400, 230);
+                    var lbl = new Label { Text = setting.Description, Location = new Point(20, 60), Size = new Size(360, 40) };
+                    var txtVal = new TextBox { Location = new Point(20, 105), Width = 360, Text = setting.SettingValue };
+                    var btnSave = DialogHelper.CreatePrimaryButton("Update Setting", 360, 38);
+                    btnSave.Location = new Point(20, 150);
+                    btnSave.Click += async (_, _) =>
+                    {
+                        setting.SettingValue = txtVal.Text.Trim();
+                        if (await _apiService.SaveSettingAsync(setting))
+                        {
+                            DialogHelper.ShowSuccess("System setting updated.");
+                            modal.DialogResult = DialogResult.OK;
+                            await ReloadAsync();
+                        }
+                    };
+                    modal.Controls.AddRange(new Control[] { lbl, txtVal, btnSave });
+                    modal.ShowDialog();
+                }
+            };
+
+            tlp.Controls.Add(_gridSettings, 0, 2);
+            Controls.Add(tlp);
+        }
+
+        public async Task ReloadAsync()
+        {
+            _gridSettings.DataSource = await _apiService.GetSettingsAsync();
+            var sync = await _apiService.GetSyncStatusAsync();
+            _lblCloudStatus.Text = $"Sync Status ({_tenant}): {sync.Message}";
+        }
+    }
+}
+

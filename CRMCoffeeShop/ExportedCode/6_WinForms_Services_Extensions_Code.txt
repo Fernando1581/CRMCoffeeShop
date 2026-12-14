@@ -1,0 +1,1917 @@
+============================================================
+FILE: ManagerUI\App.config
+============================================================
+<?xml version="1.0" encoding="utf-8" ?>
+<configuration>
+    <startup> 
+        <supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.7.2" />
+    </startup>
+</configuration>
+
+============================================================
+FILE: ManagerUI\ManagerUI.csproj
+============================================================
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Remove="Resources\logo.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\logo.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ASPAPI\CRMCoffeeShop.api.csproj" />
+    <ProjectReference Include="..\CRMCoffeeShop.domain\CRMCoffeeShop.domain.csproj" />
+    <ProjectReference Include="..\CRMCoffeeShop.Infrastructure\CRMCoffeeShop.infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
+
+============================================================
+FILE: ManagerUI\Program.cs
+============================================================
+using System;
+using System.Windows.Forms;
+using ManagerUI.UI;
+
+namespace ManagerUI
+{
+    internal static class Program
+    {
+        [STAThread]
+        static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new LoginForm());
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\Services\ApiService.cs
+============================================================
+using System;
+using System.Collections.Generic;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Threading.Tasks;
+using CRMCoffeeShop.domain.entities;
+
+namespace ManagerUI.Services
+{
+    public record LoginSessionDto(
+        string Token,
+        int UserId,
+        string Username,
+        string FullName,
+        string Role,
+        string? TenantCode
+    );
+
+    public class PurchaseLineDto
+    {
+        public int ProductId { get; set; }
+        public string ProductName { get; set; } = string.Empty;
+        public int Quantity { get; set; }
+        public decimal UnitPrice { get; set; }
+        public decimal SubTotal { get; set; }
+    }
+
+    public class PurchaseDto
+    {
+        public int PurchaseId { get; set; }
+        public int CustomerId { get; set; }
+        public string CustomerName { get; set; } = string.Empty;
+        public string PaymentMethod { get; set; } = "Cash";
+        public string TransactionId { get; set; } = string.Empty;
+        public string PaymentStatus { get; set; } = "Completed";
+        public string? PaymentNotes { get; set; }
+        public string ItemsSummary { get; set; } = string.Empty;
+        public decimal TotalAmount { get; set; }
+        public int PointsEarned { get; set; }
+        public DateTime PurchaseDate { get; set; }
+        public bool IsArchived { get; set; }
+        public string? ArchiveReason { get; set; }
+        public List<PurchaseLineDto> Items { get; set; } = new();
+    }
+
+    public class PaymentDto
+    {
+        public int PaymentId { get; set; }
+        public string TransactionId { get; set; } = string.Empty;
+        public int PurchaseId { get; set; }
+        public int CustomerId { get; set; }
+        public string CustomerName { get; set; } = string.Empty;
+        public string CustomerEmail { get; set; } = string.Empty;
+        public decimal AmountPaid { get; set; }
+        public string PaymentMethod { get; set; } = "Cash";
+        public DateTime PaymentDate { get; set; }
+        public string Status { get; set; } = "Completed";
+        public string? Notes { get; set; }
+        public string RecordedBy { get; set; } = string.Empty;
+        public string? LastModifiedBy { get; set; }
+        public DateTime? LastModifiedAt { get; set; }
+        public string? LastActionReason { get; set; }
+        public string ItemsSummary { get; set; } = string.Empty;
+        public decimal PurchaseTotal { get; set; }
+    }
+
+    public class CustomerPaymentHistoryDto
+    {
+        public int CustomerId { get; set; }
+        public string CustomerName { get; set; } = string.Empty;
+        public string EmailAddress { get; set; } = string.Empty;
+        public decimal TotalAmountPaid { get; set; }
+        public int CompletedPaymentCount { get; set; }
+        public List<PaymentDto> Payments { get; set; } = new();
+    }
+
+    public class SyncStatusDto
+    {
+        public string TenantCode { get; set; } = string.Empty;
+        public bool IsCloudReachable { get; set; }
+        public int PendingLocalRecords { get; set; }
+        public int SyncedRecordsCount { get; set; }
+        public DateTime? LastSyncTime { get; set; }
+        public string Message { get; set; } = "Local DB Active (Cloud Backup Ready)";
+    }
+
+    public partial class ApiService
+    {
+        private readonly HttpClient _http;
+        private readonly string _token;
+        internal static readonly JsonSerializerOptions JsonOptions = new()
+        {
+            PropertyNameCaseInsensitive = true
+        };
+
+        private const string BaseApiUrl = "https://localhost:7263/";
+
+        public string TenantCode { get; }
+        public string Username { get; }
+        public string Role { get; }
+
+        public ApiService(string tenantCode, string username = "User", string role = "Staff")
+            : this(string.Empty, tenantCode, username, role) { }
+
+        public ApiService(string token, string tenantCode, string username, string role)
+        {
+            _token = token ?? string.Empty;
+            TenantCode = string.IsNullOrWhiteSpace(tenantCode) || tenantCode == "ALL" ? "TenantA" : tenantCode;
+            Username = username ?? "User";
+            Role = role ?? "Staff";
+
+            var handler = new HttpClientHandler
+            {
+                ServerCertificateCustomValidationCallback = (_, _, _, _) => true
+            };
+
+            _http = new HttpClient(handler) { BaseAddress = new Uri(BaseApiUrl) };
+            _http.DefaultRequestHeaders.Add("X-Tenant-Code", TenantCode);
+            _http.DefaultRequestHeaders.Add("X-Actor-Name", Username);
+            _http.DefaultRequestHeaders.Add("X-Actor-Role", Role);
+
+            if (!string.IsNullOrWhiteSpace(_token))
+                _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+        }
+
+        public static async Task<(LoginSessionDto? Session, string? Error)> LoginWithDiagnosticsAsync(string username, string password)
+        {
+            try
+            {
+                using var handler = new HttpClientHandler
+                {
+                    ServerCertificateCustomValidationCallback = (_, _, _, _) => true
+                };
+                using var client = new HttpClient(handler)
+                {
+                    BaseAddress = new Uri(BaseApiUrl),
+                    Timeout = TimeSpan.FromSeconds(8)
+                };
+
+                var response = await client.PostAsJsonAsync("auth/login", new { Username = username, Password = password });
+                if (!response.IsSuccessStatusCode)
+                    return (null, await ExtractErrorMessageAsync(response));
+
+                var session = await response.Content.ReadFromJsonAsync<LoginSessionDto>(JsonOptions);
+                return (session, null);
+            }
+            catch (Exception ex)
+            {
+                return (null, $"Cannot reach API at {BaseApiUrl}. {ex.InnerException?.Message ?? ex.Message}");
+            }
+        }
+
+        // --- CUSTOMERS ---
+        public async Task<List<Customer>> GetCustomersAsync(bool archived = false) =>
+            await GetSafeListAsync<Customer>($"manager/customers?archived={archived}");
+
+        public async Task<(bool Success, string? Error)> AddCustomerWithDetailsAsync(Customer customer) =>
+            await SendJsonWithDetailsAsync(() => _http.PostAsJsonAsync("staff/customers", new
+            {
+                customer.FirstName,
+                customer.MiddleName,
+                customer.LastName,
+                customer.EmailAddress
+            }));
+
+        public async Task<(bool Success, string? Error)> UpdateCustomerWithDetailsAsync(Customer customer) =>
+            await SendJsonWithDetailsAsync(() => _http.PutAsJsonAsync($"manager/customers/{customer.CustomerId}", new
+            {
+                customer.FirstName,
+                customer.MiddleName,
+                customer.LastName,
+                customer.EmailAddress
+            }));
+
+        public async Task<(bool Success, string? Error)> ArchiveCustomerWithDetailsAsync(int id, string reason) =>
+            await SendJsonWithDetailsAsync(() => _http.PostAsJsonAsync($"manager/customers/{id}/archive", new { Reason = reason }));
+
+        // --- PRODUCTS ---
+        public async Task<List<Product>> GetProductsAsync(bool archived = false) =>
+            await GetSafeListAsync<Product>($"manager/products?archived={archived}");
+
+        public async Task<(bool Success, string? Error)> AddProductWithDetailsAsync(Product product)
+        {
+            var code = string.IsNullOrWhiteSpace(product.ProductCode)
+                ? $"{TenantCode}-PRD-{DateTime.UtcNow:HHmmssfff}"
+                : product.ProductCode.Trim();
+
+            return await SendJsonWithDetailsAsync(() => _http.PostAsJsonAsync("manager/products", new
+            {
+                ProductCode = code,
+                ProductName = product.ProductName.Trim(),
+                Category = string.IsNullOrWhiteSpace(product.Category) ? "Beverage" : product.Category.Trim(),
+                product.UnitPrice,
+                IsActive = true
+            }));
+        }
+
+        public async Task<(bool Success, string? Error)> UpdateProductWithDetailsAsync(Product product)
+        {
+            var code = string.IsNullOrWhiteSpace(product.ProductCode)
+                ? $"{TenantCode}-PRD-{product.ProductId:D3}"
+                : product.ProductCode.Trim();
+
+            return await SendJsonWithDetailsAsync(() => _http.PutAsJsonAsync($"manager/products/{product.ProductId}", new
+            {
+                ProductCode = code,
+                ProductName = product.ProductName.Trim(),
+                Category = string.IsNullOrWhiteSpace(product.Category) ? "Beverage" : product.Category.Trim(),
+                product.UnitPrice,
+                product.IsActive
+            }));
+        }
+
+        public async Task<bool> ArchiveProductAsync(int id, string reason) =>
+            (await _http.PostAsJsonAsync($"manager/products/{id}/archive", new { Reason = reason })).IsSuccessStatusCode;
+
+        // --- PURCHASES ---
+        public async Task<List<PurchaseDto>> GetPurchasesAsync(bool archived = false) =>
+            await GetSafeListAsync<PurchaseDto>($"manager/purchases?archived={archived}");
+
+        public async Task<PurchaseDto?> GetPurchaseByIdAsync(int id)
+        {
+            try
+            {
+                var response = await _http.GetAsync($"manager/purchases/{id}");
+                return response.IsSuccessStatusCode
+                    ? await response.Content.ReadFromJsonAsync<PurchaseDto>(JsonOptions)
+                    : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public async Task<(bool Success, string? Error)> AddPurchaseWithDetailsAsync(object payload) =>
+            await SendJsonWithDetailsAsync(() => _http.PostAsJsonAsync("staff/purchases", payload));
+
+        public async Task<(bool Success, string? Error)> UpdatePurchaseWithDetailsAsync(object payload, int purchaseId) =>
+            await SendJsonWithDetailsAsync(() => _http.PutAsJsonAsync($"manager/purchases/{purchaseId}", payload));
+
+        public async Task<bool> ArchivePurchaseAsync(int id, string reason) =>
+            (await _http.PostAsJsonAsync($"manager/purchases/{id}/archive", new { Reason = reason })).IsSuccessStatusCode;
+
+        // --- PAYMENTS ---
+        public async Task<List<PaymentDto>> GetPaymentsAsync(string? search = null, string? paymentMethod = null, DateTime? fromDate = null, DateTime? toDate = null)
+        {
+            var queryParts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(search))
+                queryParts.Add($"search={Uri.EscapeDataString(search.Trim())}");
+            if (!string.IsNullOrWhiteSpace(paymentMethod) && !paymentMethod.Equals("All", StringComparison.OrdinalIgnoreCase))
+                queryParts.Add($"method={Uri.EscapeDataString(paymentMethod.Trim())}");
+            if (fromDate.HasValue)
+                queryParts.Add($"fromDate={Uri.EscapeDataString(fromDate.Value.ToString("yyyy-MM-dd"))}");
+            if (toDate.HasValue)
+                queryParts.Add($"toDate={Uri.EscapeDataString(toDate.Value.ToString("yyyy-MM-dd"))}");
+
+            var endpoint = queryParts.Count > 0 ? $"manager/payments?{string.Join("&", queryParts)}" : "manager/payments";
+            return await GetSafeListAsync<PaymentDto>(endpoint);
+        }
+
+        public async Task<CustomerPaymentHistoryDto?> GetCustomerPaymentHistoryAsync(int customerId)
+        {
+            try
+            {
+                var response = await _http.GetAsync($"manager/payments/customer/{customerId}");
+                return response.IsSuccessStatusCode
+                    ? await response.Content.ReadFromJsonAsync<CustomerPaymentHistoryDto>(JsonOptions)
+                    : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public async Task<(bool Success, string? Error)> CorrectPaymentWithDetailsAsync(
+            int paymentId, string paymentMethod, decimal amountPaid, string? notes, string reason) =>
+            await SendJsonWithDetailsAsync(() => _http.PutAsJsonAsync($"manager/payments/{paymentId}/correct", new
+            {
+                PaymentMethod = paymentMethod,
+                AmountPaid = amountPaid,
+                Notes = notes,
+                Reason = reason
+            }));
+
+        public async Task<(bool Success, string? Error)> VoidPaymentWithDetailsAsync(int paymentId, string reason) =>
+            await SendJsonWithDetailsAsync(() => _http.PostAsJsonAsync($"manager/payments/{paymentId}/void", new { Reason = reason }));
+
+        // --- CUSTOMER SUPPORT / TICKETS ---
+        public async Task<List<CustomerSupport>> GetTicketsAsync(bool archived = false) =>
+            await GetSafeListAsync<CustomerSupport>($"manager/customer-support?archived={archived}");
+
+        public async Task<(bool Success, string? Error)> AddSupportWithDetailsAsync(CustomerSupport support) =>
+            await SendJsonWithDetailsAsync(() => _http.PostAsJsonAsync("manager/customer-support", new
+            {
+                CustomerName = support.CustomerName.Trim(),
+                Type = string.IsNullOrWhiteSpace(support.Type) ? "Inquiry" : support.Type.Trim(),
+                Message = support.Message.Trim()
+            }));
+
+        public async Task<(bool Success, string? Error)> UpdateSupportWithDetailsAsync(CustomerSupport support) =>
+            await SendJsonWithDetailsAsync(() => _http.PutAsJsonAsync($"manager/customer-support/{support.CustomerSupportId}", new
+            {
+                CustomerName = support.CustomerName.Trim(),
+                Type = string.IsNullOrWhiteSpace(support.Type) ? "Inquiry" : support.Type.Trim(),
+                Message = support.Message.Trim()
+            }));
+
+        public async Task<(bool Success, string? Error)> ResolveTicketWithDetailsAsync(int id) =>
+            await SendJsonWithDetailsAsync(() => _http.PutAsync($"manager/customer-support/{id}/resolve", null));
+
+        public async Task<bool> DeleteTicketAsync(int id) =>
+            (await _http.PostAsJsonAsync($"manager/customer-support/{id}/archive", new { Reason = "Removed by manager" })).IsSuccessStatusCode;
+
+        // --- BRANCHES, ROOMS, ACCOUNTS, SETTINGS & SYNC ---
+        public async Task<List<Company>> GetBranchesAsync() =>
+            await GetSafeListAsync<Company>("system/branches");
+
+        public async Task<bool> SaveBranchAsync(Company branch) =>
+            (await _http.PostAsJsonAsync("system/branches", branch)).IsSuccessStatusCode;
+
+        public async Task<List<FunctionRoom>> GetRoomsAsync() =>
+            await GetSafeListAsync<FunctionRoom>("admin/rooms");
+
+        public async Task<bool> SaveRoomAsync(FunctionRoom room) =>
+            (await _http.PostAsJsonAsync("admin/rooms", room)).IsSuccessStatusCode;
+
+        public async Task<List<AppUser>> GetAccountsAsync() =>
+            await GetSafeListAsync<AppUser>("system/accounts");
+
+        public async Task<bool> SaveAccountAsync(AppUser user) =>
+            (await _http.PostAsJsonAsync("system/accounts", new
+            {
+                user.Username,
+                user.FullName,
+                Password = string.IsNullOrWhiteSpace(user.PasswordHash) ? "Welcome@123" : user.PasswordHash,
+                user.Role,
+                user.TenantCode
+            })).IsSuccessStatusCode;
+
+        public async Task<List<SystemSetting>> GetSettingsAsync() =>
+            await GetSafeListAsync<SystemSetting>("system/settings");
+
+        public async Task<bool> SaveSettingAsync(SystemSetting setting) =>
+            (await _http.PostAsJsonAsync("system/settings", setting)).IsSuccessStatusCode;
+
+        public async Task<SyncStatusDto> GetSyncStatusAsync()
+        {
+            try
+            {
+                var res = await _http.GetAsync("system/sync/status");
+                if (res.IsSuccessStatusCode)
+                    return await res.Content.ReadFromJsonAsync<SyncStatusDto>(JsonOptions)
+                           ?? new SyncStatusDto { IsCloudReachable = false, Message = "Local DB Active (Cloud Backup)" };
+            }
+            catch { }
+            return new SyncStatusDto { IsCloudReachable = false, Message = "Local DB Active (Cloud Backup)" };
+        }
+
+        public async Task<SyncStatusDto> RunSyncAsync()
+        {
+            try
+            {
+                var res = await _http.PostAsync("system/sync/run", null);
+                if (res.IsSuccessStatusCode)
+                    return await res.Content.ReadFromJsonAsync<SyncStatusDto>(JsonOptions)
+                           ?? new SyncStatusDto { IsCloudReachable = true, Message = "Backup sync to MonsterASP completed." };
+            }
+            catch (Exception ex)
+            {
+                return new SyncStatusDto { IsCloudReachable = false, Message = $"Backup sync deferred (working offline): {ex.Message}" };
+            }
+            return new SyncStatusDto { IsCloudReachable = false, Message = "Cloud backup endpoint offline; local data is safe." };
+        }
+
+        private static async Task<(bool Success, string? Error)> SendJsonWithDetailsAsync(Func<Task<HttpResponseMessage>> requestFunc)
+        {
+            try
+            {
+                var response = await requestFunc();
+                return response.IsSuccessStatusCode
+                    ? (true, null)
+                    : (false, await ExtractErrorMessageAsync(response));
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.InnerException?.Message ?? ex.Message);
+            }
+        }
+
+        private static async Task<string> ExtractErrorMessageAsync(HttpResponseMessage response)
+        {
+            string raw = await response.Content.ReadAsStringAsync();
+            if (string.IsNullOrWhiteSpace(raw))
+                return $"Request failed ({(int)response.StatusCode} {response.ReasonPhrase}).";
+            try
+            {
+                using var doc = JsonDocument.Parse(raw);
+                if (doc.RootElement.TryGetProperty("message", out var msgProp))
+                    return msgProp.GetString() ?? raw;
+                if (doc.RootElement.TryGetProperty("title", out var titleProp))
+                    return titleProp.GetString() ?? raw;
+            }
+            catch { }
+            return raw;
+        }
+
+        private async Task<List<T>> GetSafeListAsync<T>(string endpoint)
+        {
+            try
+            {
+                var response = await _http.GetAsync(endpoint);
+                if (!response.IsSuccessStatusCode) return new List<T>();
+                return await response.Content.ReadFromJsonAsync<List<T>>(JsonOptions) ?? new List<T>();
+            }
+            catch
+            {
+                return new List<T>();
+            }
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\Services\BiRetentionApiExtensions.cs
+============================================================
+using System;
+using System.Collections.Generic;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Threading.Tasks;
+
+namespace ManagerUI.Services
+{
+    public partial class ApiService
+    {
+        private static readonly JsonSerializerOptions _biJsonOpts = new()
+        {
+            PropertyNameCaseInsensitive = true
+        };
+
+        public async Task<ComprehensiveBiDashboardDto> GetComprehensiveBiDashboardAsync(DateTime? from = null, DateTime? to = null, int? inactiveDays = null)
+        {
+            var query = new List<string>();
+            if (from.HasValue) query.Add($"fromDate={Uri.EscapeDataString(from.Value.ToString("yyyy-MM-dd"))}");
+            if (to.HasValue) query.Add($"toDate={Uri.EscapeDataString(to.Value.ToString("yyyy-MM-dd"))}");
+            if (inactiveDays is > 0) query.Add($"inactiveDays={inactiveDays.Value}");
+            string url = "manager/bi/dashboard" + (query.Count > 0 ? "?" + string.Join("&", query) : "");
+
+            var res = await _http.GetAsync(url);
+            res.EnsureSuccessStatusCode();
+            return (await res.Content.ReadFromJsonAsync<ComprehensiveBiDashboardDto>(_biJsonOpts)) ?? new ComprehensiveBiDashboardDto();
+        }
+
+        public async Task UpdateBiActionStatusAsync(string actionKey, string status)
+        {
+            var res = await _http.PutAsJsonAsync($"manager/bi/actions/{Uri.EscapeDataString(actionKey)}/status", new { Status = status });
+            if (!res.IsSuccessStatusCode) throw new Exception(await res.Content.ReadAsStringAsync());
+        }
+
+        public async Task<List<LoyaltyRewardDto>> GetLoyaltyRewardsAsync()
+        {
+            var res = await _http.GetAsync("manager/retention/rewards");
+            res.EnsureSuccessStatusCode();
+            return (await res.Content.ReadFromJsonAsync<List<LoyaltyRewardDto>>(_biJsonOpts)) ?? new();
+        }
+
+        public async Task SaveLoyaltyRewardAsync(LoyaltyRewardDto reward, int? id = null)
+        {
+            HttpResponseMessage res = id is > 0
+                ? await _http.PutAsJsonAsync($"manager/retention/rewards/{id.Value}", reward)
+                : await _http.PostAsJsonAsync("manager/retention/rewards", reward);
+            if (!res.IsSuccessStatusCode) throw new Exception(await res.Content.ReadAsStringAsync());
+        }
+
+        public async Task RedeemLoyaltyRewardAsync(int customerId, int rewardId)
+        {
+            var res = await _http.PostAsJsonAsync("manager/retention/rewards/redeem", new { CustomerId = customerId, LoyaltyRewardId = rewardId });
+            if (!res.IsSuccessStatusCode) throw new Exception(await res.Content.ReadAsStringAsync());
+        }
+
+        public async Task<List<RewardRedemptionDto>> GetRewardRedemptionsAsync()
+        {
+            var res = await _http.GetAsync("manager/retention/redemptions");
+            res.EnsureSuccessStatusCode();
+            return (await res.Content.ReadFromJsonAsync<List<RewardRedemptionDto>>(_biJsonOpts)) ?? new();
+        }
+
+        public async Task<List<SegmentPromotionDto>> GetSegmentPromotionsAsync()
+        {
+            var res = await _http.GetAsync("manager/retention/promotions");
+            res.EnsureSuccessStatusCode();
+            return (await res.Content.ReadFromJsonAsync<List<SegmentPromotionDto>>(_biJsonOpts)) ?? new();
+        }
+
+        public async Task CreateSegmentPromotionAsync(SegmentPromotionRequestDto req)
+        {
+            var res = await _http.PostAsJsonAsync("manager/retention/promotions", req);
+            if (!res.IsSuccessStatusCode) throw new Exception(await res.Content.ReadAsStringAsync());
+        }
+
+        public async Task<List<BiCustomerDetailDto>> GetInactiveCustomersAsync()
+        {
+            var res = await _http.GetAsync("manager/retention/inactive-customers");
+            res.EnsureSuccessStatusCode();
+            return (await res.Content.ReadFromJsonAsync<List<BiCustomerDetailDto>>(_biJsonOpts)) ?? new();
+        }
+
+        public async Task CreateReengagementCampaignAsync(SegmentPromotionRequestDto req)
+        {
+            var res = await _http.PostAsJsonAsync("manager/retention/reengagement", req);
+            if (!res.IsSuccessStatusCode) throw new Exception(await res.Content.ReadAsStringAsync());
+        }
+
+        public async Task<GeneratedReportDto> GetStructuredReportAsync(string reportType, DateTime? from = null, DateTime? to = null)
+        {
+            var query = new List<string> { $"type={Uri.EscapeDataString(reportType)}" };
+            if (from.HasValue) query.Add($"fromDate={Uri.EscapeDataString(from.Value.ToString("yyyy-MM-dd"))}");
+            if (to.HasValue) query.Add($"toDate={Uri.EscapeDataString(to.Value.ToString("yyyy-MM-dd"))}");
+            var res = await _http.GetAsync("manager/reports/data?" + string.Join("&", query));
+            res.EnsureSuccessStatusCode();
+            return (await res.Content.ReadFromJsonAsync<GeneratedReportDto>(_biJsonOpts)) ?? new GeneratedReportDto();
+        }
+    }
+
+    public class ChartPointDto
+    {
+        public string Label { get; set; } = string.Empty;
+        public decimal Value { get; set; }
+        public int SecondaryCount { get; set; }
+        public string DetailSummary { get; set; } = string.Empty;
+    }
+
+    public class BiCustomerDetailDto
+    {
+        public int CustomerId { get; set; }
+        public string CustomerName { get; set; } = string.Empty;
+        public string EmailAddress { get; set; } = string.Empty;
+        public string Segment { get; set; } = string.Empty;
+        public int PurchaseCount { get; set; }
+        public decimal TotalSpent { get; set; }
+        public int LoyaltyPoints { get; set; }
+        public DateTime RegisteredAt { get; set; }
+        public DateTime? LastPurchaseDate { get; set; }
+        public int? DaysSinceLastPurchase { get; set; }
+        public string PreviousActivitySummary { get; set; } = string.Empty;
+    }
+
+    public class BiProductDrilldownDto
+    {
+        public int ProductId { get; set; }
+        public string ProductName { get; set; } = string.Empty;
+        public int TotalQuantity { get; set; }
+        public decimal TotalRevenue { get; set; }
+        public List<BiProductPurchaseRowDto> Purchases { get; set; } = new();
+    }
+
+    public class BiProductPurchaseRowDto
+    {
+        public int PurchaseId { get; set; }
+        public string CustomerName { get; set; } = string.Empty;
+        public int Quantity { get; set; }
+        public decimal SubTotal { get; set; }
+        public DateTime PurchaseDate { get; set; }
+    }
+
+    public class BiSupportRecordDto
+    {
+        public int CustomerSupportId { get; set; }
+        public string CustomerName { get; set; } = string.Empty;
+        public string Type { get; set; } = string.Empty;
+        public string Message { get; set; } = string.Empty;
+        public string Status { get; set; } = string.Empty;
+        public DateTime CreatedAt { get; set; }
+    }
+
+    public class BiRetentionTrendPointDto
+    {
+        public string MonthLabel { get; set; } = string.Empty;
+        public int RetainedCustomers { get; set; }
+        public int ChurnedCustomers { get; set; }
+        public decimal RetentionRatePercent { get; set; }
+    }
+
+    public class BiRecommendedActionDto
+    {
+        public string ActionKey { get; set; } = string.Empty;
+        public string Title { get; set; } = string.Empty;
+        public string BiFinding { get; set; } = string.Empty;
+        public string RecommendedAction { get; set; } = string.Empty;
+        public string Reason { get; set; } = string.Empty;
+        public string Status { get; set; } = "Pending";
+        public string DrilldownType { get; set; } = string.Empty;
+    }
+
+    public class ComprehensiveBiDashboardDto
+    {
+        public string TenantCode { get; set; } = string.Empty;
+        public int InactivityThresholdDays { get; set; } = 30;
+        public DateTime FromDate { get; set; }
+        public DateTime ToDate { get; set; }
+        public int TotalCustomers { get; set; }
+        public int NewCustomers { get; set; }
+        public int RepeatCustomers { get; set; }
+        public decimal CustomerRetentionRate { get; set; }
+        public int InactiveCustomers { get; set; }
+        public decimal AveragePurchaseFrequency { get; set; }
+
+        public List<BiCustomerDetailDto> AllCustomerDetails { get; set; } = new();
+        public List<BiCustomerDetailDto> NewCustomerDetails { get; set; } = new();
+        public List<BiCustomerDetailDto> RepeatCustomerDetails { get; set; } = new();
+        public List<BiCustomerDetailDto> RetainedCustomerDetails { get; set; } = new();
+        public List<BiCustomerDetailDto> InactiveCustomerDetails { get; set; } = new();
+        public List<BiCustomerDetailDto> NeverPurchasedDetails { get; set; } = new();
+
+        public List<ChartPointDto> CustomerGrowthOverTime { get; set; } = new();
+        public List<ChartPointDto> CustomerSegmentation { get; set; } = new();
+        public List<ChartPointDto> PurchaseFrequencyDistribution { get; set; } = new();
+        public List<ChartPointDto> MostPreferredProducts { get; set; } = new();
+        public List<BiRetentionTrendPointDto> RetentionVsLossTrend { get; set; } = new();
+        public List<ChartPointDto> SupportAnalysis { get; set; } = new();
+
+        public List<BiProductDrilldownDto> ProductDrilldowns { get; set; } = new();
+        public List<BiSupportRecordDto> SupportRecords { get; set; } = new();
+        public List<BiRecommendedActionDto> RecommendedActions { get; set; } = new();
+    }
+
+    public class LoyaltyRewardDto
+    {
+        public int LoyaltyRewardId { get; set; }
+        public string RewardName { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+        public int PointsRequired { get; set; }
+        public string RewardValueDisplay { get; set; } = string.Empty;
+        public bool IsActive { get; set; } = true;
+    }
+
+    public class RewardRedemptionDto
+    {
+        public int RewardRedemptionId { get; set; }
+        public int CustomerId { get; set; }
+        public string CustomerName { get; set; } = string.Empty;
+        public int LoyaltyRewardId { get; set; }
+        public string RewardName { get; set; } = string.Empty;
+        public int PointsUsed { get; set; }
+        public DateTime RedeemedAt { get; set; }
+        public string RedeemedBy { get; set; } = string.Empty;
+    }
+
+    public class SegmentPromotionRequestDto
+    {
+        public string PromoName { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+        public string DiscountDisplay { get; set; } = string.Empty;
+        public decimal DiscountPercent { get; set; }
+        public string TargetSegment { get; set; } = "All";
+        public DateTime StartDate { get; set; }
+        public DateTime EndDate { get; set; }
+        public bool IsActive { get; set; } = true;
+        public List<int>? SpecificCustomerIds { get; set; }
+    }
+
+    public class SegmentPromotionDto
+    {
+        public int PromotionId { get; set; }
+        public string PromoName { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+        public string DiscountDisplay { get; set; } = string.Empty;
+        public decimal DiscountPercent { get; set; }
+        public string TargetSegment { get; set; } = "All";
+        public DateTime StartDate { get; set; }
+        public DateTime EndDate { get; set; }
+        public string ComputedStatus { get; set; } = "Active";
+        public int TargetedCustomerCount { get; set; }
+        public int ConvertedPurchaseCount { get; set; }
+        public decimal ConversionRatePercent { get; set; }
+        public List<PromotionParticipantDto> Participants { get; set; } = new();
+    }
+
+    public class PromotionParticipantDto
+    {
+        public int CustomerId { get; set; }
+        public string CustomerName { get; set; } = string.Empty;
+        public string EmailAddress { get; set; } = string.Empty;
+        public DateTime AssignedAt { get; set; }
+        public bool HasPurchasedAfter { get; set; }
+        public DateTime? ResultingPurchaseDate { get; set; }
+    }
+
+    public class GeneratedReportDto
+    {
+        public string ReportType { get; set; } = string.Empty;
+        public string TenantCode { get; set; } = string.Empty;
+        public DateTime FromDate { get; set; }
+        public DateTime ToDate { get; set; }
+        public string SummaryText { get; set; } = string.Empty;
+        public List<string> Columns { get; set; } = new();
+        public List<Dictionary<string, string>> Rows { get; set; } = new();
+    }
+}
+
+============================================================
+FILE: ManagerUI\Services\ReportExportHelper.cs
+============================================================
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace ManagerUI.Services
+{
+    public static class ReportExportHelper
+    {
+        public static void ExportToExcelCsv(string filePath, string title, string summary, List<string> columns, List<Dictionary<string, string>> rows)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine($"\"{EscapeCsv(title)}\"");
+            foreach (var line in summary.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                sb.AppendLine($"\"{EscapeCsv(line)}\"");
+            sb.AppendLine();
+            sb.AppendLine(string.Join(",", columns.Select(c => $"\"{EscapeCsv(c)}\"")));
+
+            foreach (var row in rows)
+            {
+                var values = columns.Select(col => row.TryGetValue(col, out var val) ? $"\"{EscapeCsv(val)}\"" : "\"\"");
+                sb.AppendLine(string.Join(",", values));
+            }
+
+            File.WriteAllText(filePath, sb.ToString(), Encoding.UTF8);
+        }
+
+        public static void ExportToPdf(string filePath, string title, string summary, List<string> columns, List<Dictionary<string, string>> rows)
+        {
+            var lines = new List<string>
+            {
+                title.ToUpperInvariant(),
+                new string('=', 88)
+            };
+            lines.AddRange(summary.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries));
+            lines.Add(new string('-', 88));
+
+            int colWidth = Math.Max(10, 88 / Math.Max(1, columns.Count));
+            lines.Add(string.Join(" | ", columns.Select(c => PadTrim(c, colWidth))));
+            lines.Add(new string('-', 88));
+
+            foreach (var row in rows)
+            {
+                var cells = columns.Select(c => PadTrim(row.TryGetValue(c, out var v) ? v : "", colWidth));
+                lines.Add(string.Join(" | ", cells));
+            }
+
+            WriteSimplePdf(filePath, lines);
+        }
+
+        private static string EscapeCsv(string s) => (s ?? string.Empty).Replace("\"", "\"\"");
+
+        private static string PadTrim(string s, int width)
+        {
+            s ??= string.Empty;
+            return s.Length > width ? s[..(width - 1)] + "." : s.PadRight(width);
+        }
+
+        private static void WriteSimplePdf(string filePath, List<string> lines)
+        {
+            const int linesPerPage = 44;
+            var pages = new List<List<string>>();
+            for (int i = 0; i < lines.Count; i += linesPerPage)
+                pages.Add(lines.Skip(i).Take(linesPerPage).ToList());
+            if (pages.Count == 0) pages.Add(new List<string> { "No data available." });
+
+            using var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write);
+            using var bw = new BinaryWriter(fs, Encoding.ASCII);
+
+            var offsets = new List<long> { 0 };
+            void WriteAscii(string text) => bw.Write(Encoding.ASCII.GetBytes(text));
+
+            WriteAscii("%PDF-1.4\n");
+
+            int totalPages = pages.Count;
+            int fontObjNum = 3 + totalPages * 2;
+
+            // Object 1: Catalog
+            offsets.Add(fs.Position);
+            WriteAscii("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+            // Object 2: Pages
+            var kids = string.Join(" ", Enumerable.Range(0, totalPages).Select(p => $"{3 + p * 2} 0 R"));
+            offsets.Add(fs.Position);
+            WriteAscii($"2 0 obj\n<< /Type /Pages /Kids [ {kids} ] /Count {totalPages} >>\nendobj\n");
+
+            for (int p = 0; p < totalPages; p++)
+            {
+                int pageObj = 3 + p * 2;
+                int contentObj = pageObj + 1;
+
+                offsets.Add(fs.Position);
+                WriteAscii($"{pageObj} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 {fontObjNum} 0 R >> >> /Contents {contentObj} 0 R >>\nendobj\n");
+
+                var streamSb = new StringBuilder();
+                streamSb.AppendLine("BT");
+                streamSb.AppendLine("/F1 8 Tf");
+                int y = 750;
+                foreach (var rawLine in pages[p])
+                {
+                    string safe = new string(rawLine.Select(ch => ch is >= (char)32 and <= (char)126 ? ch : '?').ToArray())
+                        .Replace("\\", "\\\\").Replace("(", "\\(").Replace(")", "\\)");
+                    streamSb.AppendLine($"1 0 0 1 36 {y} Tm ({safe}) Tj");
+                    y -= 15;
+                }
+                streamSb.AppendLine("ET");
+                string streamData = streamSb.ToString();
+
+                offsets.Add(fs.Position);
+                WriteAscii($"{contentObj} 0 obj\n<< /Length {streamData.Length} >>\nstream\n{streamData}endstream\nendobj\n");
+            }
+
+            offsets.Add(fs.Position);
+            WriteAscii($"{fontObjNum} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n");
+
+            long xrefStart = fs.Position;
+            WriteAscii($"xref\n0 {offsets.Count}\n");
+            WriteAscii("0000000000 65535 f \n");
+            for (int i = 1; i < offsets.Count; i++)
+                WriteAscii($"{offsets[i]:D10} 00000 n \n");
+
+            WriteAscii($"trailer\n<< /Size {offsets.Count} /Root 1 0 R >>\nstartxref\n{xrefStart}\n%%EOF");
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\Services\SubscriptionApiExtensions.cs
+============================================================
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Reflection;
+using System.Text.Json;
+using System.Threading.Tasks;
+using ManagerUI.UI.Staff;
+
+namespace ManagerUI.Services
+{
+    public class FeatureCatalogItemClientDto
+    {
+        public string FeatureKey { get; set; } = string.Empty;
+        public string DisplayName { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+    }
+
+    public class SubscriptionPlanClientDto
+    {
+        public int SubscriptionPlanId { get; set; }
+        public string PlanCode { get; set; } = string.Empty;
+        public string PlanName { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+        public decimal MonthlyPrice { get; set; }
+        public bool IsActive { get; set; }
+        public List<string> EnabledFeatures { get; set; } = new();
+    }
+
+    public class SubscriptionPlanSaveClientRequest
+    {
+        public string PlanCode { get; set; } = string.Empty;
+        public string PlanName { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+        public decimal MonthlyPrice { get; set; }
+        public bool IsActive { get; set; } = true;
+        public List<string> EnabledFeatures { get; set; } = new();
+    }
+
+    public class TenantSubscriptionClientDto
+    {
+        public int TenantSubscriptionId { get; set; }
+        public string TenantCode { get; set; } = string.Empty;
+        public string TenantName { get; set; } = string.Empty;
+        public int SubscriptionPlanId { get; set; }
+        public string PlanCode { get; set; } = string.Empty;
+        public string PlanName { get; set; } = string.Empty;
+        public string Status { get; set; } = "Active";
+        public string EffectiveStatus { get; set; } = "Active";
+        public bool IsValid { get; set; }
+        public DateTime StartDate { get; set; }
+        public DateTime EndDate { get; set; }
+        public List<string> EnabledFeatures { get; set; } = new();
+
+        public bool HasFeature(string featureKey) =>
+            IsValid && EnabledFeatures.Contains(featureKey, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public class AssignTenantSubscriptionClientRequest
+    {
+        public string TenantCode { get; set; } = string.Empty;
+        public int SubscriptionPlanId { get; set; }
+        public string Status { get; set; } = "Active";
+        public DateTime StartDate { get; set; } = DateTime.Today;
+        public DateTime EndDate { get; set; } = DateTime.Today.AddYears(1);
+    }
+
+    public class AccountItemClientDto
+    {
+        public int AppUserId { get; set; }
+        public string Username { get; set; } = string.Empty;
+        public string FullName { get; set; } = string.Empty;
+        public string Role { get; set; } = string.Empty;
+        public string? TenantCode { get; set; }
+        public bool IsActive { get; set; } = true;
+    }
+
+    public class AccountSaveClientRequest
+    {
+        public string Username { get; set; } = string.Empty;
+        public string FullName { get; set; } = string.Empty;
+        public string Password { get; set; } = string.Empty;
+        public string? NewPassword { get; set; }
+        public string Role { get; set; } = string.Empty;
+        public string? TenantCode { get; set; }
+        public bool IsActive { get; set; } = true;
+    }
+
+    public class BranchItemClientDto
+    {
+        public int CompanyId { get; set; }
+        public string CompanyCode { get; set; } = string.Empty;
+        public string CompanyName { get; set; } = string.Empty;
+        public bool IsActive { get; set; } = true;
+    }
+
+    public class SystemSettingItemClientDto
+    {
+        public int SystemSettingId { get; set; }
+        public string SettingKey { get; set; } = string.Empty;
+        public string SettingValue { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+    }
+
+    public class CustomerSimpleDto
+    {
+        public int CustomerId { get; set; }
+        public string FullName { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+        public int LoyaltyPoints { get; set; }
+        public int VisitCount { get; set; }
+        public DateTime? LastPurchaseDate { get; set; }
+
+        // Computed monthly coffee & 30-day inactivity metrics
+        public int MonthlyCoffeeCount { get; set; }
+        public string QualifyingMonthLabel { get; set; } = string.Empty;
+        public bool IsLoyalVip { get; set; }
+        public bool IsInactive { get; set; }
+        public int DaysSinceLastPurchase { get; set; }
+        public string SegmentTag { get; set; } = "Regular";
+
+        public string MonthlyCoffeeDisplay =>
+            string.IsNullOrWhiteSpace(QualifyingMonthLabel)
+                ? $"{MonthlyCoffeeCount} coffee(s)"
+                : $"{MonthlyCoffeeCount} coffee(s) ({QualifyingMonthLabel})";
+
+        public string LastActivityDisplay =>
+            LastPurchaseDate.HasValue
+                ? $"{LastPurchaseDate.Value:MMM dd, yyyy} ({DaysSinceLastPurchase}d ago)"
+                : "No purchases recorded";
+    }
+
+    public class PromotionRowDto
+    {
+        public int PromotionId { get; set; }
+        public string PromotionName { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+        public bool IsActive { get; set; } = true;
+        public string StatusDisplay => IsActive ? "Active (Usable)" : "Inactive (Unusable)";
+    }
+
+    public class PurchaseReportRowDto
+    {
+        public int PurchaseId { get; set; }
+        public int CustomerId { get; set; }
+        public string CustomerName { get; set; } = string.Empty;
+        public string ProductSummary { get; set; } = string.Empty;
+        public int Quantity { get; set; }
+        public decimal TotalAmount { get; set; }
+        public DateTime PurchaseDate { get; set; }
+    }
+
+    public class PaymentReportRowDto
+    {
+        public int PaymentId { get; set; }
+        public string CustomerName { get; set; } = string.Empty;
+        public string PaymentMethod { get; set; } = string.Empty;
+        public decimal Amount { get; set; }
+        public string Status { get; set; } = "Completed";
+        public DateTime PaymentDate { get; set; }
+    }
+
+    public class ProductReportRowDto
+    {
+        public int ProductId { get; set; }
+        public string ProductName { get; set; } = string.Empty;
+        public string Category { get; set; } = string.Empty;
+        public decimal Price { get; set; }
+        public int Stock { get; set; }
+        public bool IsAvailable { get; set; } = true;
+    }
+
+    public partial class ApiService
+    {
+        private static readonly JsonSerializerOptions SubJsonOptions = new()
+        {
+            PropertyNameCaseInsensitive = true
+        };
+
+        private static readonly FieldInfo? ExistingHttpClientField = typeof(ApiService)
+            .GetFields(BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
+            .FirstOrDefault(f => f.FieldType == typeof(HttpClient));
+
+        private static readonly MethodInfo? CreateHttpClientMethod = typeof(ApiService)
+            .GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
+            .FirstOrDefault(m => m.ReturnType == typeof(HttpClient) && m.GetParameters().Length == 0);
+
+        private static string? _resolvedSupportRoute;
+        private static string? _resolvedPromotionsRoute;
+        private static string? _resolvedPurchasesRoute;
+        private static string? _resolvedPaymentsRoute;
+        private static string? _resolvedProductsRoute;
+
+        private HttpClient ResolveHttpClient()
+        {
+            if (ExistingHttpClientField?.GetValue(this) is HttpClient existing)
+                return existing;
+
+            if (CreateHttpClientMethod?.Invoke(this, null) is HttpClient created)
+                return created;
+
+            throw new InvalidOperationException("No HttpClient field or factory method was found on ApiService.");
+        }
+
+        public TenantSubscriptionClientDto? CurrentSubscription { get; private set; }
+
+        public bool HasFeature(string featureKey) =>
+            Role.Equals("Super Admin", StringComparison.OrdinalIgnoreCase) ||
+            (CurrentSubscription?.HasFeature(featureKey) ?? false);
+
+        public async Task<TenantSubscriptionClientDto?> GetMySubscriptionAsync(bool forceRefresh = false)
+        {
+            if (!forceRefresh && CurrentSubscription != null)
+                return CurrentSubscription;
+
+            var http = ResolveHttpClient();
+            using var resp = await http.GetAsync("auth/subscription");
+            if (!resp.IsSuccessStatusCode)
+            {
+                var msg = await ExtractApiErrorAsync(resp);
+                CurrentSubscription = new TenantSubscriptionClientDto
+                {
+                    TenantCode = TenantCode,
+                    PlanCode = "INACTIVE",
+                    PlanName = "Inactive / Unassigned",
+                    Status = "Inactive",
+                    EffectiveStatus = msg,
+                    IsValid = false
+                };
+                return CurrentSubscription;
+            }
+
+            CurrentSubscription = await resp.Content.ReadFromJsonAsync<TenantSubscriptionClientDto>(SubJsonOptions);
+            return CurrentSubscription;
+        }
+
+        public async Task<List<FeatureCatalogItemClientDto>> GetFeatureCatalogAsync()
+        {
+            var http = ResolveHttpClient();
+            using var resp = await http.GetAsync("system/subscriptions/features");
+            await EnsureSuccessOrThrowAsync(resp);
+            return await resp.Content.ReadFromJsonAsync<List<FeatureCatalogItemClientDto>>(SubJsonOptions) ?? new();
+        }
+
+        public async Task<List<SubscriptionPlanClientDto>> GetSubscriptionPlansAsync()
+        {
+            var http = ResolveHttpClient();
+            using var resp = await http.GetAsync("system/subscriptions/plans");
+            await EnsureSuccessOrThrowAsync(resp);
+            return await resp.Content.ReadFromJsonAsync<List<SubscriptionPlanClientDto>>(SubJsonOptions) ?? new();
+        }
+
+        public async Task<SubscriptionPlanClientDto> SaveSubscriptionPlanAsync(SubscriptionPlanSaveClientRequest req, int? id = null)
+        {
+            var http = ResolveHttpClient();
+            using var resp = id is > 0
+                ? await http.PutAsJsonAsync($"system/subscriptions/plans/{id.Value}", req)
+                : await http.PostAsJsonAsync("system/subscriptions/plans", req);
+
+            await EnsureSuccessOrThrowAsync(resp);
+            return (await resp.Content.ReadFromJsonAsync<SubscriptionPlanClientDto>(SubJsonOptions))!;
+        }
+
+        public async Task<List<TenantSubscriptionClientDto>> GetAllTenantSubscriptionsAsync()
+        {
+            var http = ResolveHttpClient();
+            using var resp = await http.GetAsync("system/subscriptions/tenants");
+            await EnsureSuccessOrThrowAsync(resp);
+            return await resp.Content.ReadFromJsonAsync<List<TenantSubscriptionClientDto>>(SubJsonOptions) ?? new();
+        }
+
+        public async Task<TenantSubscriptionClientDto> AssignTenantSubscriptionAsync(AssignTenantSubscriptionClientRequest req)
+        {
+            var http = ResolveHttpClient();
+            using var resp = await http.PostAsJsonAsync("system/subscriptions/tenants", req);
+            await EnsureSuccessOrThrowAsync(resp);
+            return (await resp.Content.ReadFromJsonAsync<TenantSubscriptionClientDto>(SubJsonOptions))!;
+        }
+
+        public async Task<List<AccountItemClientDto>> GetAccountsListAsync()
+        {
+            var http = ResolveHttpClient();
+            using var resp = await http.GetAsync("system/accounts");
+            await EnsureSuccessOrThrowAsync(resp);
+            return await resp.Content.ReadFromJsonAsync<List<AccountItemClientDto>>(SubJsonOptions) ?? new();
+        }
+
+        public async Task<AccountItemClientDto> CreateAccountItemAsync(AccountSaveClientRequest req)
+        {
+            var http = ResolveHttpClient();
+            using var resp = await http.PostAsJsonAsync("system/accounts", req);
+            await EnsureSuccessOrThrowAsync(resp);
+            return (await resp.Content.ReadFromJsonAsync<AccountItemClientDto>(SubJsonOptions))!;
+        }
+
+        public async Task<AccountItemClientDto> UpdateAccountItemAsync(int id, AccountSaveClientRequest req)
+        {
+            var http = ResolveHttpClient();
+            using var resp = await http.PutAsJsonAsync($"system/accounts/{id}", req);
+            await EnsureSuccessOrThrowAsync(resp);
+            return (await resp.Content.ReadFromJsonAsync<AccountItemClientDto>(SubJsonOptions))!;
+        }
+
+        public async Task DeleteAccountItemAsync(int id)
+        {
+            var http = ResolveHttpClient();
+            using var resp = await http.DeleteAsync($"system/accounts/{id}");
+            await EnsureSuccessOrThrowAsync(resp);
+        }
+
+        public async Task<List<BranchItemClientDto>> GetBranchesListAsync()
+        {
+            var http = ResolveHttpClient();
+            using var resp = await http.GetAsync("system/branches");
+            await EnsureSuccessOrThrowAsync(resp);
+            return await resp.Content.ReadFromJsonAsync<List<BranchItemClientDto>>(SubJsonOptions) ?? new();
+        }
+
+        public async Task<BranchItemClientDto> SaveBranchItemAsync(BranchItemClientDto branch)
+        {
+            var http = ResolveHttpClient();
+            using var resp = await http.PostAsJsonAsync("system/branches", branch);
+            await EnsureSuccessOrThrowAsync(resp);
+            return (await resp.Content.ReadFromJsonAsync<BranchItemClientDto>(SubJsonOptions))!;
+        }
+
+        public async Task<List<SystemSettingItemClientDto>> GetSystemSettingsListAsync()
+        {
+            var http = ResolveHttpClient();
+            using var resp = await http.GetAsync("system/settings");
+            await EnsureSuccessOrThrowAsync(resp);
+            return await resp.Content.ReadFromJsonAsync<List<SystemSettingItemClientDto>>(SubJsonOptions) ?? new();
+        }
+
+        public async Task UpdateSystemSettingItemAsync(int id, string settingValue)
+        {
+            var http = ResolveHttpClient();
+            using var resp = await http.PutAsJsonAsync($"system/settings/{id}", new { SettingValue = settingValue });
+            await EnsureSuccessOrThrowAsync(resp);
+        }
+
+        public async Task<List<CustomerSimpleDto>> GetCustomersListAsync()
+        {
+            var body = await FetchJsonArrayFromMethodsOrRoutesAsync(
+                methodKeywords: new[] { "Customer" },
+                excludedKeywords: new[] { "Purchase", "Support", "Ticket", "Order" },
+                candidateRoutes: new[] { "customers", "api/customers" },
+                cachedRouteGetter: () => "customers",
+                cachedRouteSetter: _ => { });
+
+            var list = new List<CustomerSimpleDto>();
+            if (string.IsNullOrWhiteSpace(body)) return list;
+
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return list;
+
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                var dto = new CustomerSimpleDto
+                {
+                    CustomerId = ReadInt(el, "customerId", "id"),
+                    FullName = ReadString(el, "fullName", "name", "customerName"),
+                    Email = ReadString(el, "email"),
+                    LoyaltyPoints = ReadInt(el, "loyaltyPoints", "points"),
+                    VisitCount = ReadInt(el, "visitCount", "totalOrders", "orderCount"),
+                    LastPurchaseDate = ReadDate(el, "lastPurchaseDate", "lastOrderDate", "lastVisitDate", "updatedAt")
+                };
+
+                dto.DaysSinceLastPurchase = dto.LastPurchaseDate.HasValue
+                    ? Math.Max(0, (DateTime.Today - dto.LastPurchaseDate.Value.Date).Days)
+                    : 999;
+
+                dto.IsInactive = dto.DaysSinceLastPurchase >= 30;
+                dto.SegmentTag = dto.IsInactive ? "Inactive (30d+)" : "Regular";
+                list.Add(dto);
+            }
+
+            return list;
+        }
+
+        public async Task<List<SupportTicketRowDto>> GetSupportTicketsNormalizedAsync()
+        {
+            var body = await FetchJsonArrayFromMethodsOrRoutesAsync(
+                methodKeywords: new[] { "Support", "Ticket", "Inquir" },
+                excludedKeywords: Array.Empty<string>(),
+                candidateRoutes: new[]
+                {
+                    "customer-support",
+                    "customersupport",
+                    "support-tickets",
+                    "inquiries",
+                    "tickets",
+                    "support",
+                    "api/customer-support",
+                    "api/support"
+                },
+                cachedRouteGetter: () => _resolvedSupportRoute,
+                cachedRouteSetter: r => _resolvedSupportRoute = r);
+
+            var list = new List<SupportTicketRowDto>();
+            if (string.IsNullOrWhiteSpace(body)) return list;
+
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return list;
+
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                list.Add(new SupportTicketRowDto
+                {
+                    SupportId = ReadInt(el, "supportId", "customerSupportId", "ticketId", "id"),
+                    CustomerId = ReadInt(el, "customerId"),
+                    CustomerName = ReadString(el, "customerName", "customer", "fullName"),
+                    Type = ReadString(el, "type", "category", "inquiryType"),
+                    Message = ReadString(el, "message", "description", "notes", "content"),
+                    Status = ReadString(el, "status")
+                });
+            }
+
+            return list;
+        }
+
+        public async Task SaveSupportTicketNormalizedAsync(int id, int customerId, string type, string message, string status)
+        {
+            var http = ResolveHttpClient();
+            var payload = new
+            {
+                SupportId = id,
+                CustomerSupportId = id,
+                CustomerId = customerId,
+                Type = type,
+                Message = message,
+                Status = status
+            };
+
+            var routes = new List<string>();
+            if (!string.IsNullOrWhiteSpace(_resolvedSupportRoute))
+                routes.Add(_resolvedSupportRoute);
+
+            routes.AddRange(new[]
+            {
+                "customer-support",
+                "customersupport",
+                "support-tickets",
+                "inquiries",
+                "tickets",
+                "support",
+                "api/customer-support",
+                "api/support"
+            });
+
+            HttpResponseMessage? lastResp = null;
+            foreach (var route in routes.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var url = id > 0 ? $"{route.TrimEnd('/')}/{id}" : route;
+                var resp = id > 0
+                    ? await http.PutAsJsonAsync(url, payload)
+                    : await http.PostAsJsonAsync(url, payload);
+
+                if (resp.StatusCode == HttpStatusCode.NotFound || resp.StatusCode == HttpStatusCode.MethodNotAllowed)
+                {
+                    lastResp?.Dispose();
+                    lastResp = resp;
+                    continue;
+                }
+
+                using (resp)
+                {
+                    await EnsureSuccessOrThrowAsync(resp);
+                    _resolvedSupportRoute = route;
+                    lastResp?.Dispose();
+                    return;
+                }
+            }
+
+            if (lastResp != null)
+            {
+                using (lastResp)
+                {
+                    await EnsureSuccessOrThrowAsync(lastResp);
+                }
+            }
+        }
+
+        public async Task<List<PromotionRowDto>> GetPromotionsNormalizedAsync()
+        {
+            var body = await FetchJsonArrayFromMethodsOrRoutesAsync(
+                methodKeywords: new[] { "Promotion", "Campaign", "Loyalty", "Reward" },
+                excludedKeywords: new[] { "Point" },
+                candidateRoutes: new[]
+                {
+                    "promotions",
+                    "loyalty-promotions",
+                    "loyalty/promotions",
+                    "promotions-rewards",
+                    "campaigns",
+                    "rewards",
+                    "api/promotions",
+                    "api/loyalty-promotions"
+                },
+                cachedRouteGetter: () => _resolvedPromotionsRoute,
+                cachedRouteSetter: r => _resolvedPromotionsRoute = r);
+
+            var list = new List<PromotionRowDto>();
+            if (string.IsNullOrWhiteSpace(body)) return list;
+
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return list;
+
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                int id = ReadInt(el, "promotionId", "campaignId", "id");
+                string name = ReadString(el, "promotionName", "title", "name", "promoName", "campaignName", "code");
+                string desc = ReadString(el, "description", "discountOffer", "offer", "reward", "details", "notes");
+
+                // Clean up legacy audit prefixes if stored in description
+                if (desc.StartsWith("[Audit -", StringComparison.OrdinalIgnoreCase))
+                {
+                    int closeIdx = desc.IndexOf("]:", StringComparison.Ordinal);
+                    if (closeIdx > 0 && closeIdx + 2 < desc.Length)
+                        desc = desc[(closeIdx + 2)..].Trim();
+                }
+
+                if (string.IsNullOrWhiteSpace(name))
+                    name = $"Promotion #{id}";
+
+                bool isActive = ReadPromotionIsActive(el);
+
+                list.Add(new PromotionRowDto
+                {
+                    PromotionId = id,
+                    PromotionName = name,
+                    Description = desc,
+                    IsActive = isActive
+                });
+            }
+
+            return list;
+        }
+
+        public async Task CreatePromotionNormalizedAsync(string name, string description, bool isActive)
+        {
+            var http = ResolveHttpClient();
+            string statusText = isActive ? "Active" : "Inactive";
+            var payload = new
+            {
+                PromotionName = name,
+                Title = name,
+                Name = name,
+                Description = description,
+                DiscountOffer = description,
+                IsActive = isActive,
+                Status = statusText,
+                TargetSegment = "All Customers"
+            };
+
+            var routes = GetPromotionRoutes();
+            HttpResponseMessage? lastResp = null;
+
+            foreach (var route in routes)
+            {
+                var resp = await http.PostAsJsonAsync(route, payload);
+                if (resp.StatusCode == HttpStatusCode.NotFound || resp.StatusCode == HttpStatusCode.MethodNotAllowed)
+                {
+                    lastResp?.Dispose();
+                    lastResp = resp;
+                    continue;
+                }
+
+                using (resp)
+                {
+                    await EnsureSuccessOrThrowAsync(resp);
+                    _resolvedPromotionsRoute = route;
+                    lastResp?.Dispose();
+                    return;
+                }
+            }
+
+            if (lastResp != null)
+            {
+                using (lastResp)
+                {
+                    await EnsureSuccessOrThrowAsync(lastResp);
+                }
+            }
+        }
+
+        public async Task UpdatePromotionNormalizedAsync(int promotionId, string name, string description, bool isActive)
+        {
+            var http = ResolveHttpClient();
+            string statusText = isActive ? "Active" : "Inactive";
+            var payload = new
+            {
+                PromotionId = promotionId,
+                Id = promotionId,
+                PromotionName = name,
+                Title = name,
+                Name = name,
+                Description = description,
+                DiscountOffer = description,
+                IsActive = isActive,
+                Status = statusText
+            };
+
+            var routes = GetPromotionRoutes();
+            HttpResponseMessage? lastResp = null;
+
+            foreach (var route in routes)
+            {
+                var baseUrl = route.TrimEnd('/');
+                var resp = await http.PutAsJsonAsync($"{baseUrl}/{promotionId}", payload);
+
+                if (resp.StatusCode == HttpStatusCode.NotFound || resp.StatusCode == HttpStatusCode.MethodNotAllowed)
+                {
+                    resp.Dispose();
+                    resp = await http.PostAsJsonAsync($"{baseUrl}/{promotionId}", payload);
+                }
+
+                if (resp.StatusCode == HttpStatusCode.NotFound || resp.StatusCode == HttpStatusCode.MethodNotAllowed)
+                {
+                    lastResp?.Dispose();
+                    lastResp = resp;
+                    continue;
+                }
+
+                using (resp)
+                {
+                    await EnsureSuccessOrThrowAsync(resp);
+                    _resolvedPromotionsRoute = route;
+                    lastResp?.Dispose();
+                    return;
+                }
+            }
+
+            if (lastResp != null)
+            {
+                using (lastResp)
+                {
+                    await EnsureSuccessOrThrowAsync(lastResp);
+                }
+            }
+        }
+
+        private static List<string> GetPromotionRoutes()
+        {
+            var routes = new List<string>();
+            if (!string.IsNullOrWhiteSpace(_resolvedPromotionsRoute))
+                routes.Add(_resolvedPromotionsRoute);
+
+            routes.AddRange(new[]
+            {
+                "promotions",
+                "loyalty-promotions",
+                "loyalty/promotions",
+                "promotions-rewards",
+                "campaigns",
+                "rewards",
+                "api/promotions",
+                "api/loyalty-promotions"
+            });
+
+            return routes.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        public async Task<List<PurchaseReportRowDto>> GetPurchasesReportListAsync()
+        {
+            var body = await FetchJsonArrayFromMethodsOrRoutesAsync(
+                methodKeywords: new[] { "Purchase", "Order" },
+                excludedKeywords: new[] { "Report" },
+                candidateRoutes: new[] { "purchases", "customer-purchases", "orders", "api/purchases" },
+                cachedRouteGetter: () => _resolvedPurchasesRoute,
+                cachedRouteSetter: r => _resolvedPurchasesRoute = r);
+
+            var list = new List<PurchaseReportRowDto>();
+            if (string.IsNullOrWhiteSpace(body)) return list;
+
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return list;
+
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                list.Add(new PurchaseReportRowDto
+                {
+                    PurchaseId = ReadInt(el, "purchaseId", "orderId", "id"),
+                    CustomerId = ReadInt(el, "customerId"),
+                    CustomerName = ReadString(el, "customerName", "customer", "fullName"),
+                    ProductSummary = ReadString(el, "productName", "items", "itemSummary", "description"),
+                    Quantity = Math.Max(1, ReadInt(el, "quantity", "itemCount")),
+                    TotalAmount = ReadDecimal(el, "totalAmount", "amount", "totalPrice", "grandTotal"),
+                    PurchaseDate = ReadDate(el, "purchaseDate", "orderDate", "createdAt", "date") ?? DateTime.Today
+                });
+            }
+
+            return list;
+        }
+
+        public async Task<List<PaymentReportRowDto>> GetPaymentsReportListAsync()
+        {
+            var body = await FetchJsonArrayFromMethodsOrRoutesAsync(
+                methodKeywords: new[] { "Payment" },
+                excludedKeywords: new[] { "Report" },
+                candidateRoutes: new[] { "payments", "api/payments" },
+                cachedRouteGetter: () => _resolvedPaymentsRoute,
+                cachedRouteSetter: r => _resolvedPaymentsRoute = r);
+
+            var list = new List<PaymentReportRowDto>();
+            if (string.IsNullOrWhiteSpace(body)) return list;
+
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return list;
+
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                list.Add(new PaymentReportRowDto
+                {
+                    PaymentId = ReadInt(el, "paymentId", "id"),
+                    CustomerName = ReadString(el, "customerName", "customer", "payerName"),
+                    PaymentMethod = ReadString(el, "paymentMethod", "method", "channel"),
+                    Amount = ReadDecimal(el, "amount", "amountPaid", "totalAmount"),
+                    Status = ReadString(el, "status", "paymentStatus"),
+                    PaymentDate = ReadDate(el, "paymentDate", "paidAt", "createdAt", "date") ?? DateTime.Today
+                });
+            }
+
+            return list;
+        }
+
+        public async Task<List<ProductReportRowDto>> GetProductsReportListAsync()
+        {
+            var body = await FetchJsonArrayFromMethodsOrRoutesAsync(
+                methodKeywords: new[] { "Product", "Menu" },
+                excludedKeywords: new[] { "Report" },
+                candidateRoutes: new[] { "products", "api/products" },
+                cachedRouteGetter: () => _resolvedProductsRoute,
+                cachedRouteSetter: r => _resolvedProductsRoute = r);
+
+            var list = new List<ProductReportRowDto>();
+            if (string.IsNullOrWhiteSpace(body)) return list;
+
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return list;
+
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                list.Add(new ProductReportRowDto
+                {
+                    ProductId = ReadInt(el, "productId", "id"),
+                    ProductName = ReadString(el, "productName", "name", "title"),
+                    Category = ReadString(el, "category", "productCategory", "type"),
+                    Price = ReadDecimal(el, "price", "unitPrice", "sellingPrice"),
+                    Stock = ReadInt(el, "stock", "stockQuantity", "quantity")
+                });
+            }
+
+            return list;
+        }
+
+        public async Task LogTenantAuditAsync(string entityType, int entityId, string entityName, string action, string reason)
+        {
+            try
+            {
+                var http = ResolveHttpClient();
+                var payload = new
+                {
+                    EntityType = entityType,
+                    EntityId = entityId,
+                    EntityName = entityName,
+                    Action = action,
+                    Reason = reason
+                };
+                using var resp = await http.PostAsJsonAsync("audit/log", payload);
+            }
+            catch
+            {
+                // Keep UI responsive if audit endpoint is temporarily unreachable
+            }
+        }
+
+        public async Task<string> TriggerCloudSyncAsync(bool runAll = false)
+        {
+            var http = ResolveHttpClient();
+            var endpoint = runAll ? "system/sync/run-all" : "system/sync/run";
+            using var resp = await http.PostAsync(endpoint, null);
+            await EnsureSuccessOrThrowAsync(resp);
+
+            var body = await resp.Content.ReadAsStringAsync();
+            if (!string.IsNullOrWhiteSpace(body))
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("message", out var msg) &&
+                    msg.ValueKind == JsonValueKind.String)
+                {
+                    return msg.GetString() ?? "Cloud synchronization completed.";
+                }
+            }
+            return runAll ? "All tenant databases synced to cloud." : "Tenant database synced to cloud.";
+        }
+
+        private static bool ReadPromotionIsActive(JsonElement el)
+        {
+            foreach (var prop in el.EnumerateObject())
+            {
+                if (prop.Name.Equals("isActive", StringComparison.OrdinalIgnoreCase) ||
+                    prop.Name.Equals("active", StringComparison.OrdinalIgnoreCase) ||
+                    prop.Name.Equals("isUsable", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.True) return true;
+                    if (prop.Value.ValueKind == JsonValueKind.False) return false;
+                    if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetInt32(out int n)) return n != 0;
+                    if (prop.Value.ValueKind == JsonValueKind.String)
+                    {
+                        var s = prop.Value.GetString()?.Trim() ?? string.Empty;
+                        if (s.Equals("false", StringComparison.OrdinalIgnoreCase) ||
+                            s.Equals("0", StringComparison.OrdinalIgnoreCase) ||
+                            s.StartsWith("Inactive", StringComparison.OrdinalIgnoreCase))
+                            return false;
+                        return true;
+                    }
+                }
+            }
+
+            string statusStr = ReadString(el, "status");
+            if (!string.IsNullOrWhiteSpace(statusStr))
+            {
+                if (statusStr.StartsWith("Inactive", StringComparison.OrdinalIgnoreCase) ||
+                    statusStr.Contains("Unusable", StringComparison.OrdinalIgnoreCase) ||
+                    statusStr.Equals("Disabled", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private async Task<string> FetchJsonArrayFromMethodsOrRoutesAsync(
+            string[] methodKeywords,
+            string[] excludedKeywords,
+            string[] candidateRoutes,
+            Func<string?> cachedRouteGetter,
+            Action<string> cachedRouteSetter)
+        {
+            var candidateMethods = typeof(ApiService)
+                .GetMethods(BindingFlags.Instance | BindingFlags.Public)
+                .Where(m => m.DeclaringType == typeof(ApiService) &&
+                            m.Name.StartsWith("Get", StringComparison.OrdinalIgnoreCase) &&
+                            !m.Name.EndsWith("NormalizedAsync", StringComparison.OrdinalIgnoreCase) &&
+                            !m.Name.EndsWith("ReportListAsync", StringComparison.OrdinalIgnoreCase) &&
+                            m.Name != nameof(GetCustomersListAsync) &&
+                            methodKeywords.Any(k => m.Name.Contains(k, StringComparison.OrdinalIgnoreCase)) &&
+                            !excludedKeywords.Any(x => m.Name.Contains(x, StringComparison.OrdinalIgnoreCase)) &&
+                            m.GetParameters().All(p => p.IsOptional))
+                .OrderBy(m => m.GetParameters().Length)
+                .ToList();
+
+            foreach (var m in candidateMethods)
+            {
+                try
+                {
+                    var parameters = m.GetParameters();
+                    var args = parameters.Length == 0 ? null : parameters.Select(p => p.DefaultValue).ToArray();
+                    if (m.Invoke(this, args) is Task task)
+                    {
+                        await task.ConfigureAwait(false);
+                        var resultProp = task.GetType().GetProperty("Result");
+                        var resultVal = resultProp?.GetValue(task);
+                        if (resultVal is IEnumerable enumerable && resultVal is not string)
+                        {
+                            return JsonSerializer.Serialize(enumerable, SubJsonOptions);
+                        }
+                    }
+                }
+                catch
+                {
+                    // Fall through to HTTP route probing
+                }
+            }
+
+            var http = ResolveHttpClient();
+            var routes = new List<string>();
+            var cached = cachedRouteGetter();
+            if (!string.IsNullOrWhiteSpace(cached))
+                routes.Add(cached);
+            routes.AddRange(candidateRoutes);
+
+            HttpResponseMessage? lastErrorResp = null;
+            foreach (var route in routes.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var resp = await http.GetAsync(route);
+                if (resp.IsSuccessStatusCode)
+                {
+                    cachedRouteSetter(route);
+                    lastErrorResp?.Dispose();
+                    using (resp)
+                    {
+                        return await resp.Content.ReadAsStringAsync();
+                    }
+                }
+
+                if (resp.StatusCode == HttpStatusCode.NotFound)
+                {
+                    lastErrorResp?.Dispose();
+                    lastErrorResp = resp;
+                    continue;
+                }
+
+                using (resp)
+                {
+                    lastErrorResp?.Dispose();
+                    await EnsureSuccessOrThrowAsync(resp);
+                }
+            }
+
+            lastErrorResp?.Dispose();
+            return "[]";
+        }
+
+        private static string ReadString(JsonElement el, params string[] names)
+        {
+            foreach (var prop in el.EnumerateObject())
+            {
+                if (names.Any(n => prop.Name.Equals(n, StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.String)
+                        return prop.Value.GetString() ?? string.Empty;
+                    if (prop.Value.ValueKind != JsonValueKind.Null && prop.Value.ValueKind != JsonValueKind.Undefined)
+                        return prop.Value.ToString();
+                }
+            }
+            return string.Empty;
+        }
+
+        private static int ReadInt(JsonElement el, params string[] names)
+        {
+            foreach (var prop in el.EnumerateObject())
+            {
+                if (names.Any(n => prop.Name.Equals(n, StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetInt32(out int v))
+                        return v;
+                    if (prop.Value.ValueKind == JsonValueKind.String && int.TryParse(prop.Value.GetString(), out int sv))
+                        return sv;
+                }
+            }
+            return 0;
+        }
+
+        private static decimal ReadDecimal(JsonElement el, params string[] names)
+        {
+            foreach (var prop in el.EnumerateObject())
+            {
+                if (names.Any(n => prop.Name.Equals(n, StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetDecimal(out decimal v))
+                        return v;
+                    if (prop.Value.ValueKind == JsonValueKind.String &&
+                        decimal.TryParse(prop.Value.GetString(), NumberStyles.Any, CultureInfo.InvariantCulture, out decimal sv))
+                        return sv;
+                }
+            }
+            return 0m;
+        }
+
+        private static DateTime? ReadDate(JsonElement el, params string[] names)
+        {
+            foreach (var prop in el.EnumerateObject())
+            {
+                if (names.Any(n => prop.Name.Equals(n, StringComparison.OrdinalIgnoreCase)) &&
+                    prop.Value.ValueKind == JsonValueKind.String &&
+                    DateTime.TryParse(prop.Value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dt))
+                {
+                    return dt;
+                }
+            }
+            return null;
+        }
+
+        private static async Task EnsureSuccessOrThrowAsync(HttpResponseMessage resp)
+        {
+            if (resp.IsSuccessStatusCode) return;
+            var message = await ExtractApiErrorAsync(resp);
+            if (resp.StatusCode == HttpStatusCode.Forbidden)
+                throw new UnauthorizedAccessException(message);
+            throw new InvalidOperationException(message);
+        }
+
+        private static async Task<string> ExtractApiErrorAsync(HttpResponseMessage resp)
+        {
+            try
+            {
+                var body = await resp.Content.ReadAsStringAsync();
+                if (!string.IsNullOrWhiteSpace(body))
+                {
+                    using var doc = JsonDocument.Parse(body);
+                    if (doc.RootElement.TryGetProperty("message", out var msgProp) &&
+                        msgProp.ValueKind == JsonValueKind.String)
+                    {
+                        return msgProp.GetString() ?? $"Request failed ({(int)resp.StatusCode}).";
+                    }
+                }
+            }
+            catch
+            {
+                // Fallback to status reason
+            }
+            return $"Request failed with HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}).";
+        }
+    }
+}
+

@@ -8,7 +8,7 @@ namespace ManagerUI.UI.Shared
     {
         public static readonly Color BgColor = Color.FromArgb(245, 247, 250);
         public static readonly Color HeaderColor = Color.FromArgb(92, 58, 33);
-        public static readonly Color PrimaryColor = Color.FromArgb(245, 158, 11);
+        public static readonly Color PrimaryColor = Color.FromArgb(180, 83, 9);
         public static readonly Color DangerColor = Color.FromArgb(220, 38, 38);
         public static readonly Color SuccessColor = Color.FromArgb(22, 163, 74);
         public static readonly Color TextColor = Color.FromArgb(30, 41, 59);
@@ -43,7 +43,7 @@ namespace ManagerUI.UI.Shared
             tlp.Controls.Add(new Label
             {
                 Text = title,
-                Font = new Font("Segoe UI", 22f, FontStyle.Bold),
+                Font = new Font("Segoe UI Semibold", 18f),
                 ForeColor = TextColor,
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft,
@@ -259,6 +259,91 @@ namespace ManagerUI.UI.Shared
             };
             btn.FlatAppearance.BorderSize = 0;
             return btn;
+        }
+
+        // ---- Visual theme only: no events, data or logic are changed ----
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Control, object> Styled = new();
+        private static readonly Color LineColor = Color.FromArgb(226, 232, 240);
+        private static readonly Color SoftColor = Color.FromArgb(248, 250, 252);
+
+        public static void Polish(Control control)
+        {
+            if (Styled.TryGetValue(control, out _)) return;
+            Styled.Add(control, true);
+
+            if (control is Button button) StyleButton(button);
+            else if (control is DataGridView grid) StyleGrid(grid);
+            else if (control is TextBox box && box.BorderStyle == BorderStyle.Fixed3D) box.BorderStyle = BorderStyle.FixedSingle;
+
+            foreach (Control child in control.Controls) Polish(child);
+            control.ControlAdded += (_, e) => { if (e.Control != null) Polish(e.Control); };
+        }
+
+        private static void StyleButton(Button b)
+        {
+            b.Cursor = Cursors.Hand;
+            if (b.Parent is Panel { Dock: DockStyle.Left, Width: 250 })
+            {
+                b.FlatAppearance.MouseOverBackColor = Color.FromArgb(32, 255, 255, 255);
+                return;
+            }
+
+            if (b.FlatStyle != FlatStyle.Flat)
+            {
+                b.FlatStyle = FlatStyle.Flat;
+                if (b.BackColor.ToArgb() == SystemColors.Control.ToArgb()) b.BackColor = LineColor;
+            }
+            if (b.BackColor.ToArgb() == Color.FromArgb(245, 158, 11).ToArgb()) b.BackColor = PrimaryColor;
+            b.FlatAppearance.BorderSize = 0;
+            Round(b);
+            b.SizeChanged += (_, _) => Round(b);
+        }
+
+        private static void Round(Control c)
+        {
+            if (c.Width < 16 || c.Height < 16) return;
+            const int d = 10;
+            using var path = new System.Drawing.Drawing2D.GraphicsPath();
+            path.AddArc(0, 0, d, d, 180, 90);
+            path.AddArc(c.Width - d, 0, d, d, 270, 90);
+            path.AddArc(c.Width - d, c.Height - d, d, d, 0, 90);
+            path.AddArc(0, c.Height - d, d, d, 90, 90);
+            path.CloseFigure();
+            var old = c.Region;
+            c.Region = new Region(path);
+            old?.Dispose();
+        }
+
+        private static void StyleGrid(DataGridView g)
+        {
+            g.BorderStyle = BorderStyle.None;
+            g.BackgroundColor = Color.White;
+            g.GridColor = LineColor;
+            g.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+            g.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+            g.EnableHeadersVisualStyles = false;
+            g.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+            g.ColumnHeadersHeight = 42;
+            g.RowTemplate.Height = 40;
+
+            var head = g.ColumnHeadersDefaultCellStyle;
+            head.BackColor = head.SelectionBackColor = SoftColor;
+            head.ForeColor = head.SelectionForeColor = TextMuted;
+
+            var warm = Color.FromArgb(254, 243, 199);
+            g.DefaultCellStyle.SelectionBackColor = warm;
+            g.DefaultCellStyle.SelectionForeColor = TextColor;
+            g.AlternatingRowsDefaultCellStyle.BackColor = Color.White;
+            g.AlternatingRowsDefaultCellStyle.SelectionBackColor = warm;
+
+            // Row hover: tint on enter, restore on leave.
+            g.CellMouseEnter += (_, e) => Tint(g, e.RowIndex, SoftColor);
+            g.CellMouseLeave += (_, e) => Tint(g, e.RowIndex, Color.Empty);
+        }
+
+        private static void Tint(DataGridView g, int row, Color color)
+        {
+            if (row >= 0 && row < g.Rows.Count) g.Rows[row].DefaultCellStyle.BackColor = color;
         }
 
         public static void ShowSuccess(string message, string title = "Notice") =>

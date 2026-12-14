@@ -1,0 +1,760 @@
+============================================================
+FILE: ASPAPI\appsettings.Development.json
+============================================================
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning"
+    }
+  }
+}
+
+
+============================================================
+FILE: ASPAPI\appsettings.json
+============================================================
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning"
+    }
+  },
+  "AllowedHosts": "*",
+  "DatabaseSettings": {
+    "ActiveMode": "Local"
+  },
+  "CloudBackup": {
+    "Enabled": true,
+    "IntervalMinutes": 2
+  },
+  "ConnectionStrings": {
+    "MasterLocal": "Server=(localdb)\\MSSQLLocalDB;Database=KopiCo_Master;Trusted_Connection=True;TrustServerCertificate=True;",
+    "Local_TenantA": "Server=(localdb)\\MSSQLLocalDB;Database=KopiCo_TenantA;Trusted_Connection=True;TrustServerCertificate=True;",
+    "Local_TenantB": "Server=(localdb)\\MSSQLLocalDB;Database=KopiCo_TenantB;Trusted_Connection=True;TrustServerCertificate=True;",
+    "Local_TenantC": "Server=(localdb)\\MSSQLLocalDB;Database=KopiCo_TenantC;Trusted_Connection=True;TrustServerCertificate=True;"
+  },
+  "CloudBackupConnections": {
+    "MasterConnection": "Server=db79597.public.databaseasp.net;Database=db79597;User Id=db79597;Password=jN-6!3Yn4Pf?;Encrypt=True;TrustServerCertificate=True;",
+    "TenantA": "Server=db79607.public.databaseasp.net;Database=db79607;User Id=db79607;Password=Xn8=-Qx3j6K!;Encrypt=True;TrustServerCertificate=True;MultipleActiveResultSets=True;",
+    "TenantB": "Server=db86046.public.databaseasp.net;Database=db86046;User Id=db86046;Password=5By@h9_H4Dz!;Encrypt=True;TrustServerCertificate=True;MultipleActiveResultSets=True;",
+    "TenantC": "Server=db86048.public.databaseasp.net;Database=db86048;User Id=db86048;Password=Gm3+w8_RZ!f7;Encrypt=True;TrustServerCertificate=True;MultipleActiveResultSets=True;"
+  }
+}
+
+============================================================
+FILE: ASPAPI\CRMCoffeeShop.api.csproj
+============================================================
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.0">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CRMCoffeeShop.Domain\CRMCoffeeShop.domain.csproj" />
+    <ProjectReference Include="..\CRMCoffeeShop.Infrastructure\CRMCoffeeShop.infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
+
+
+============================================================
+FILE: ASPAPI\Dtos\BiAndRetentionDtos.cs
+============================================================
+using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+
+namespace CRMCoffeeShop.api.Dtos;
+
+public class BiCustomerDetailDto
+{
+    public int CustomerId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public string EmailAddress { get; set; } = string.Empty;
+    public string Segment { get; set; } = string.Empty;
+    public int PurchaseCount { get; set; }
+    public decimal TotalSpent { get; set; }
+    public int LoyaltyPoints { get; set; }
+    public DateTime RegisteredAt { get; set; }
+    public DateTime? LastPurchaseDate { get; set; }
+    public int? DaysSinceLastPurchase { get; set; }
+    public string PreviousActivitySummary { get; set; } = string.Empty;
+}
+
+public class BiProductDrilldownDto
+{
+    public int ProductId { get; set; }
+    public string ProductName { get; set; } = string.Empty;
+    public int TotalQuantity { get; set; }
+    public decimal TotalRevenue { get; set; }
+    public List<BiProductPurchaseRowDto> Purchases { get; set; } = new();
+}
+
+public class BiProductPurchaseRowDto
+{
+    public int PurchaseId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public int Quantity { get; set; }
+    public decimal SubTotal { get; set; }
+    public DateTime PurchaseDate { get; set; }
+}
+
+public class BiSupportRecordDto
+{
+    public int CustomerSupportId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public string Type { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; }
+}
+
+public class BiRetentionTrendPointDto
+{
+    public string MonthLabel { get; set; } = string.Empty;
+    public int RetainedCustomers { get; set; }
+    public int ChurnedCustomers { get; set; }
+    public decimal RetentionRatePercent { get; set; }
+}
+
+public class BiRecommendedActionDto
+{
+    public string ActionKey { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string BiFinding { get; set; } = string.Empty;
+    public string RecommendedAction { get; set; } = string.Empty;
+    public string Reason { get; set; } = string.Empty;
+    public string Status { get; set; } = "Pending"; // Pending, In Progress, Completed
+    public string DrilldownType { get; set; } = string.Empty; // InactiveCustomers, RepeatCustomers, Complaints, TopProducts
+}
+
+public class UpdateBiActionStatusRequest
+{
+    [Required] public string Status { get; set; } = "Pending";
+}
+
+public class ComprehensiveBiDashboardDto
+{
+    public string TenantCode { get; set; } = string.Empty;
+    public int InactivityThresholdDays { get; set; } = 30;
+    public DateTime FromDate { get; set; }
+    public DateTime ToDate { get; set; }
+
+    // 6 Core KPIs
+    public int TotalCustomers { get; set; }
+    public int NewCustomers { get; set; }
+    public int RepeatCustomers { get; set; }
+    public decimal CustomerRetentionRate { get; set; }
+    public int InactiveCustomers { get; set; }
+    public decimal AveragePurchaseFrequency { get; set; }
+
+    // KPI Drilldown Lists
+    public List<BiCustomerDetailDto> AllCustomerDetails { get; set; } = new();
+    public List<BiCustomerDetailDto> NewCustomerDetails { get; set; } = new();
+    public List<BiCustomerDetailDto> RepeatCustomerDetails { get; set; } = new();
+    public List<BiCustomerDetailDto> RetainedCustomerDetails { get; set; } = new();
+    public List<BiCustomerDetailDto> InactiveCustomerDetails { get; set; } = new();
+    public List<BiCustomerDetailDto> NeverPurchasedDetails { get; set; } = new();
+
+    // 6 Graphs
+    public List<ChartPointDto> CustomerGrowthOverTime { get; set; } = new();
+    public List<ChartPointDto> CustomerSegmentation { get; set; } = new();
+    public List<ChartPointDto> PurchaseFrequencyDistribution { get; set; } = new();
+    public List<ChartPointDto> MostPreferredProducts { get; set; } = new();
+    public List<BiRetentionTrendPointDto> RetentionVsLossTrend { get; set; } = new();
+    public List<ChartPointDto> SupportAnalysis { get; set; } = new();
+
+    // Graph Drilldown Collections
+    public List<BiProductDrilldownDto> ProductDrilldowns { get; set; } = new();
+    public List<BiSupportRecordDto> SupportRecords { get; set; } = new();
+
+    // Recommended Actions
+    public List<BiRecommendedActionDto> RecommendedActions { get; set; } = new();
+}
+
+// ---------- Retention Management DTOs ----------
+public class LoyaltyRewardRequest
+{
+    [Required, MaxLength(200)] public string RewardName { get; set; } = string.Empty;
+    [MaxLength(500)] public string Description { get; set; } = string.Empty;
+    [Range(1, 100_000)] public int PointsRequired { get; set; }
+    [Required, MaxLength(100)] public string RewardValueDisplay { get; set; } = string.Empty;
+    public bool IsActive { get; set; } = true;
+}
+
+public class RedeemRewardRequest
+{
+    public int CustomerId { get; set; }
+    public int LoyaltyRewardId { get; set; }
+}
+
+public class RewardRedemptionDto
+{
+    public int RewardRedemptionId { get; set; }
+    public int CustomerId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public int LoyaltyRewardId { get; set; }
+    public string RewardName { get; set; } = string.Empty;
+    public int PointsUsed { get; set; }
+    public DateTime RedeemedAt { get; set; }
+    public string RedeemedBy { get; set; } = string.Empty;
+}
+
+public class SegmentPromotionRequest
+{
+    [Required, MaxLength(200)] public string PromoName { get; set; } = string.Empty;
+    [MaxLength(500)] public string Description { get; set; } = string.Empty;
+    [Required, MaxLength(100)] public string DiscountDisplay { get; set; } = string.Empty;
+    [Range(0, 100)] public decimal DiscountPercent { get; set; }
+    [Required] public string TargetSegment { get; set; } = "All"; // All, New, Regular, High-Value, Inactive
+    public DateTime StartDate { get; set; } = DateTime.UtcNow.Date;
+    public DateTime EndDate { get; set; } = DateTime.UtcNow.Date.AddDays(30);
+    public bool IsActive { get; set; } = true;
+    public List<int>? SpecificCustomerIds { get; set; }
+}
+
+public class SegmentPromotionDto
+{
+    public int PromotionId { get; set; }
+    public string PromoName { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string DiscountDisplay { get; set; } = string.Empty;
+    public decimal DiscountPercent { get; set; }
+    public string TargetSegment { get; set; } = "All";
+    public DateTime StartDate { get; set; }
+    public DateTime EndDate { get; set; }
+    public string ComputedStatus { get; set; } = "Active"; // Active, Scheduled, Expired
+    public int TargetedCustomerCount { get; set; }
+    public int ConvertedPurchaseCount { get; set; }
+    public decimal ConversionRatePercent { get; set; }
+    public List<PromotionParticipantDto> Participants { get; set; } = new();
+}
+
+public class PromotionParticipantDto
+{
+    public int CustomerId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public string EmailAddress { get; set; } = string.Empty;
+    public DateTime AssignedAt { get; set; }
+    public bool HasPurchasedAfter { get; set; }
+    public DateTime? ResultingPurchaseDate { get; set; }
+}
+
+public class GeneratedReportDto
+{
+    public string ReportType { get; set; } = string.Empty;
+    public string TenantCode { get; set; } = string.Empty;
+    public DateTime FromDate { get; set; }
+    public DateTime ToDate { get; set; }
+    public string SummaryText { get; set; } = string.Empty;
+    public List<string> Columns { get; set; } = new();
+    public List<Dictionary<string, string>> Rows { get; set; } = new();
+}
+
+============================================================
+FILE: ASPAPI\Dtos\CrmDtos.cs
+============================================================
+using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+
+namespace CRMCoffeeShop.api.Dtos;
+
+public class ArchiveRequest
+{
+    [Required(ErrorMessage = "A reason is required to archive.")]
+    public string Reason { get; set; } = string.Empty;
+}
+
+public class RestoreRequest
+{
+    public string Reason { get; set; } = "Restored by authorized user";
+}
+
+// ---------- Customers ----------
+public class CustomerRequest
+{
+    [Required, MaxLength(100)] public string FirstName { get; set; } = string.Empty;
+    [MaxLength(100)] public string? MiddleName { get; set; }
+    [Required, MaxLength(100)] public string LastName { get; set; } = string.Empty;
+    [Required, EmailAddress, MaxLength(256)] public string EmailAddress { get; set; } = string.Empty;
+}
+
+// ---------- Products ----------
+public class ProductRequest
+{
+    [MaxLength(50)] public string? ProductCode { get; set; }
+    [Required, MaxLength(200)] public string ProductName { get; set; } = string.Empty;
+    [MaxLength(100)] public string Category { get; set; } = "Beverage";
+    [Range(0.01, 1_000_000)] public decimal UnitPrice { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+// ---------- Purchases ----------
+public class PurchaseItemRequest
+{
+    public int ProductId { get; set; }
+    [Range(1, 10_000)] public int Quantity { get; set; }
+}
+
+public class PurchaseRequest
+{
+    public int CustomerId { get; set; }
+    public string PaymentMethod { get; set; } = "Cash";
+    [MaxLength(500)] public string? PaymentNotes { get; set; }
+    [MinLength(1)] public List<PurchaseItemRequest> PurchaseItems { get; set; } = new();
+}
+
+public class PurchaseLineDto
+{
+    public int ProductId { get; set; }
+    public string ProductName { get; set; } = string.Empty;
+    public int Quantity { get; set; }
+    public decimal UnitPrice { get; set; }
+    public decimal SubTotal { get; set; }
+}
+
+public class PurchaseDto
+{
+    public int PurchaseId { get; set; }
+    public int CustomerId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public string ItemsSummary { get; set; } = string.Empty;
+    public decimal TotalAmount { get; set; }
+    public string PaymentMethod { get; set; } = "Cash";
+    public string TransactionId { get; set; } = string.Empty;
+    public string PaymentStatus { get; set; } = "Completed";
+    public string? PaymentNotes { get; set; }
+    public int PointsEarned { get; set; }
+    public DateTime PurchaseDate { get; set; }
+    public bool IsArchived { get; set; }
+    public string? ArchiveReason { get; set; }
+    public List<PurchaseLineDto> Items { get; set; } = new();
+}
+
+// ---------- Payments ----------
+public class PaymentDto
+{
+    public int PaymentId { get; set; }
+    public string TransactionId { get; set; } = string.Empty;
+    public int PurchaseId { get; set; }
+    public int CustomerId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public string CustomerEmail { get; set; } = string.Empty;
+    public decimal AmountPaid { get; set; }
+    public string PaymentMethod { get; set; } = "Cash";
+    public DateTime PaymentDate { get; set; }
+    public string Status { get; set; } = "Completed";
+    public string? Notes { get; set; }
+    public string RecordedBy { get; set; } = string.Empty;
+    public string? LastModifiedBy { get; set; }
+    public DateTime? LastModifiedAt { get; set; }
+    public string? LastActionReason { get; set; }
+    public string ItemsSummary { get; set; } = string.Empty;
+    public decimal PurchaseTotal { get; set; }
+}
+
+public class PaymentCorrectionRequest
+{
+    [Required, MaxLength(50)] public string PaymentMethod { get; set; } = "Cash";
+    [Range(0.01, 1_000_000)] public decimal AmountPaid { get; set; }
+    [MaxLength(500)] public string? Notes { get; set; }
+    [Required(ErrorMessage = "A reason is required when correcting a payment.")]
+    [MaxLength(500)]
+    public string Reason { get; set; } = string.Empty;
+}
+
+public class PaymentVoidRequest
+{
+    [Required(ErrorMessage = "A reason is required when voiding a payment.")]
+    [MaxLength(500)]
+    public string Reason { get; set; } = string.Empty;
+}
+
+public class CustomerPaymentHistoryDto
+{
+    public int CustomerId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public string EmailAddress { get; set; } = string.Empty;
+    public decimal TotalAmountPaid { get; set; }
+    public int CompletedPaymentCount { get; set; }
+    public List<PaymentDto> Payments { get; set; } = new();
+}
+
+// ---------- Customer Support ----------
+public class SupportTicketRequest
+{
+    [Required] public string CustomerName { get; set; } = string.Empty;
+    [Required, MaxLength(50)] public string Type { get; set; } = "Inquiry";
+    [Required] public string Message { get; set; } = string.Empty;
+}
+
+// ---------- BI & Cloud Sync ----------
+public class ChartPointDto
+{
+    public string Label { get; set; } = string.Empty;
+    public decimal Value { get; set; }
+    public int SecondaryCount { get; set; }
+    public string DetailSummary { get; set; } = string.Empty;
+}
+
+public class SyncStatusDto
+{
+    public string TenantCode { get; set; } = string.Empty;
+    public bool IsCloudReachable { get; set; }
+    public int PendingLocalRecords { get; set; }
+    public int SyncedRecordsCount { get; set; }
+    public DateTime? LastSyncTime { get; set; }
+    public string Message { get; set; } = string.Empty;
+}
+
+============================================================
+FILE: ASPAPI\Dtos\SubscriptionDtos.cs
+============================================================
+using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+
+namespace CRMCoffeeShop.api.Dtos;
+
+public class FeatureCatalogItemDto
+{
+    public string FeatureKey { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+}
+
+public class SubscriptionPlanDto
+{
+    public int SubscriptionPlanId { get; set; }
+    public string PlanCode { get; set; } = string.Empty;
+    public string PlanName { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public decimal MonthlyPrice { get; set; }
+    public bool IsActive { get; set; }
+    public List<string> EnabledFeatures { get; set; } = new();
+}
+
+public class SubscriptionPlanSaveRequest
+{
+    [Required, MaxLength(50)]
+    public string PlanCode { get; set; } = string.Empty;
+
+    [Required, MaxLength(120)]
+    public string PlanName { get; set; } = string.Empty;
+
+    [MaxLength(500)]
+    public string Description { get; set; } = string.Empty;
+
+    [Range(0, 1_000_000)]
+    public decimal MonthlyPrice { get; set; }
+
+    public bool IsActive { get; set; } = true;
+
+    public List<string> EnabledFeatures { get; set; } = new();
+}
+
+public class TenantSubscriptionDto
+{
+    public int TenantSubscriptionId { get; set; }
+    public string TenantCode { get; set; } = string.Empty;
+    public string TenantName { get; set; } = string.Empty;
+    public int SubscriptionPlanId { get; set; }
+    public string PlanCode { get; set; } = string.Empty;
+    public string PlanName { get; set; } = string.Empty;
+    public string Status { get; set; } = "Active";
+    public string EffectiveStatus { get; set; } = "Active";
+    public bool IsValid { get; set; }
+    public DateTime StartDate { get; set; }
+    public DateTime EndDate { get; set; }
+    public List<string> EnabledFeatures { get; set; } = new();
+}
+
+public class AssignTenantSubscriptionRequest
+{
+    [Required, MaxLength(50)]
+    public string TenantCode { get; set; } = string.Empty;
+
+    [Range(1, int.MaxValue)]
+    public int SubscriptionPlanId { get; set; }
+
+    [Required]
+    public string Status { get; set; } = "Active"; // Active, Suspended, Expired, Cancelled
+
+    public DateTime StartDate { get; set; } = DateTime.UtcNow.Date;
+    public DateTime EndDate { get; set; } = DateTime.UtcNow.Date.AddYears(1);
+}
+
+============================================================
+FILE: ASPAPI\Dtos\SystemDtos.cs
+============================================================
+using System.ComponentModel.DataAnnotations;
+
+namespace CRMCoffeeShop.api.Dtos;
+
+public class LoginRequest
+{
+    [Required] public string Username { get; set; } = string.Empty;
+    [Required] public string Password { get; set; } = string.Empty;
+}
+
+public class LoginResponseDto
+{
+    public string Token { get; set; } = string.Empty;
+    public int UserId { get; set; }
+    public string Username { get; set; } = string.Empty;
+    public string FullName { get; set; } = string.Empty;
+    public string Role { get; set; } = string.Empty;
+    public string? TenantCode { get; set; }
+}
+
+public class AccountDto
+{
+    public int AppUserId { get; set; }
+    public string Username { get; set; } = string.Empty;
+    public string FullName { get; set; } = string.Empty;
+    public string Role { get; set; } = string.Empty;
+    public string? TenantCode { get; set; }
+    public bool IsActive { get; set; }
+}
+
+public class AccountCreateRequest
+{
+    [Required, MaxLength(100)] public string Username { get; set; } = string.Empty;
+    [Required, MaxLength(150)] public string FullName { get; set; } = string.Empty;
+    [Required, MinLength(6)] public string Password { get; set; } = string.Empty;
+    [Required] public string Role { get; set; } = string.Empty;
+    public string? TenantCode { get; set; }
+}
+
+public class AccountUpdateRequest
+{
+    [Required, MaxLength(150)] public string FullName { get; set; } = string.Empty;
+    [Required] public string Role { get; set; } = string.Empty;
+    public string? TenantCode { get; set; }
+    public string? NewPassword { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+public class ResetPasswordRequest
+{
+    [Required, MinLength(6)] public string NewPassword { get; set; } = string.Empty;
+}
+
+============================================================
+FILE: ASPAPI\Program.cs
+============================================================
+using System;
+using System.Linq;
+using CRMCoffeeShop.api.Security;
+using CRMCoffeeShop.api.Services;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.EntityFrameworkCore;
+
+var builder = WebApplication.CreateBuilder(args);
+
+var masterConn = builder.Configuration.GetConnectionString("MasterLocal")
+                 ?? builder.Configuration.GetConnectionString("MasterConnection")
+                 ?? "Server=(localdb)\\MSSQLLocalDB;Database=KopiCo_Master;Trusted_Connection=True;TrustServerCertificate=True;";
+
+builder.Services.AddDbContext<MasterCrmDBContext>(options =>
+    options.UseSqlServer(masterConn));
+
+builder.Services.AddSingleton<SessionTokenService>();
+builder.Services.AddScoped<ITenantContextProvider, TenantContextProvider>();
+
+// System, Subscription & Admin Services
+builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<ISubscriptionService, SubscriptionService>();
+builder.Services.AddScoped<IAccountService, AccountService>();
+builder.Services.AddScoped<IBranchService, BranchService>();
+builder.Services.AddScoped<ISystemSettingsService, SystemSettingsService>();
+builder.Services.AddScoped<IFunctionRoomService, FunctionRoomService>();
+
+// Core Domain & BI Services
+builder.Services.AddScoped<ICustomerService, CustomerService>();
+builder.Services.AddScoped<IProductService, ProductService>();
+builder.Services.AddScoped<IPurchaseService, PurchaseService>();
+builder.Services.AddScoped<IPaymentService, PaymentService>();
+builder.Services.AddScoped<ISupportTicketService, SupportTicketService>();
+builder.Services.AddScoped<IBiAnalyticsService, BiAnalyticsService>();
+builder.Services.AddScoped<IRetentionService, RetentionService>();
+builder.Services.AddScoped<IReportsService, ReportsService>();
+builder.Services.AddScoped<ICloudSyncService, CloudSyncService>();
+builder.Services.AddHostedService<CloudBackupBackgroundService>();
+
+builder.Services.AddControllers();
+builder.Services.AddOpenApi();
+
+var app = builder.Build();
+
+using (var scope = app.Services.CreateScope())
+{
+    var masterDb = scope.ServiceProvider.GetRequiredService<MasterCrmDBContext>();
+    var tenantProvider = scope.ServiceProvider.GetRequiredService<ITenantContextProvider>();
+    DatabaseInitializer.InitializeAll(masterDb, tenantProvider);
+}
+
+app.Use(async (context, next) =>
+{
+    var path = context.Request.Path.Value?.ToLowerInvariant() ?? "";
+    if (path.StartsWith("/auth/login") || path.StartsWith("/openapi"))
+    {
+        await next();
+        return;
+    }
+
+    var tokenSvc = context.RequestServices.GetRequiredService<SessionTokenService>();
+    var authHeader = context.Request.Headers.Authorization.ToString();
+    var token = authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+        ? authHeader["Bearer ".Length..].Trim()
+        : null;
+
+    var session = tokenSvc.ValidateToken(token);
+    if (session is null)
+    {
+        context.Response.StatusCode = 401;
+        await context.Response.WriteAsJsonAsync(new { message = "Authentication required. Please log in." });
+        return;
+    }
+
+    if ((path.StartsWith("/system") || path.StartsWith("/admin")) &&
+        session.Role is not ("Super Admin" or "Admin"))
+    {
+        context.Response.StatusCode = 403;
+        await context.Response.WriteAsJsonAsync(new { message = "Access denied: Role does not have System/Admin privileges." });
+        return;
+    }
+
+    var provider = context.RequestServices.GetRequiredService<ITenantContextProvider>();
+    provider.IsAuthenticated = true;
+    provider.CurrentActor = session.Username;
+    provider.CurrentRole = session.Role;
+
+    var requestedTenant = context.Request.Headers["X-Tenant-Code"].FirstOrDefault();
+    if (session.Role == "Super Admin" && !string.IsNullOrWhiteSpace(requestedTenant) && requestedTenant != "ALL")
+    {
+        provider.CurrentTenant = requestedTenant;
+    }
+    else
+    {
+        provider.CurrentTenant = (string.IsNullOrWhiteSpace(session.TenantCode) || session.TenantCode == "ALL")
+            ? "TenantA"
+            : session.TenantCode;
+    }
+
+    // Enforce active tenant subscription across all CRM endpoints (except /auth/subscription)
+    if (session.Role != "Super Admin" && !path.StartsWith("/auth/subscription"))
+    {
+        var subscriptionService = context.RequestServices.GetRequiredService<ISubscriptionService>();
+        var accessCheck = await subscriptionService.ValidateTenantAccessAsync(provider.CurrentTenant);
+        if (!accessCheck.IsAllowed)
+        {
+            context.Response.StatusCode = 403;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                message = accessCheck.DenialReason ?? "Your organization's subscription is inactive or expired.",
+                code = "SUBSCRIPTION_INACTIVE",
+                status = accessCheck.Subscription?.EffectiveStatus ?? "Inactive"
+            });
+            return;
+        }
+    }
+
+    await next();
+});
+
+app.MapControllers();
+app.Run();
+
+============================================================
+FILE: ASPAPI\Properties\launchSettings.json
+============================================================
+{
+  "$schema": "https://json.schemastore.org/launchsettings.json",
+  "profiles": {
+    "http": {
+      "commandName": "Project",
+      "dotnetRunMessages": true,
+      "launchBrowser": false,
+      "applicationUrl": "http://localhost:5220",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    },
+    "https": {
+      "commandName": "Project",
+      "dotnetRunMessages": true,
+      "launchBrowser": false,
+      "applicationUrl": "https://localhost:7263;http://localhost:5220",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}
+
+
+============================================================
+FILE: ASPAPI\Security\RequireFeatureAttribute.cs
+============================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Services;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace CRMCoffeeShop.api.Security;
+
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = true)]
+public sealed class RequireFeatureAttribute(string featureKey) : Attribute, IAsyncActionFilter
+{
+    public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
+    {
+        var tenantProvider = context.HttpContext.RequestServices.GetRequiredService<ITenantContextProvider>();
+
+        // Super Admin bypasses tenant subscription feature locks
+        if (tenantProvider.CurrentRole == "Super Admin")
+        {
+            await next();
+            return;
+        }
+
+        var subscriptionService = context.HttpContext.RequestServices.GetRequiredService<ISubscriptionService>();
+        var check = await subscriptionService.ValidateTenantAccessAsync(tenantProvider.CurrentTenant, featureKey);
+
+        if (!check.IsAllowed)
+        {
+            context.Result = new ObjectResult(new
+            {
+                message = check.DenialReason ?? $"Feature '{featureKey}' is not enabled on your subscription plan.",
+                code = "FEATURE_NOT_SUBSCRIBED",
+                requiredFeature = featureKey
+            })
+            {
+                StatusCode = 403
+            };
+            return;
+        }
+
+        await next();
+    }
+}
+

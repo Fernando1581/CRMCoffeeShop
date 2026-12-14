@@ -1,0 +1,3394 @@
+================================================================================
+FILE: CRMCoffeeShop.api\Controllers\AccountsController.cs
+================================================================================
+using System;
+using System.ComponentModel.DataAnnotations;
+using System.Linq;
+using System.Threading.Tasks;
+using CRMCoffeeShop.domain.entities;
+using CRMCoffeeShop.infrastructure.data;
+using CRMCoffeeShop.infrastructure.security;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+public class AccountCreateRequest
+{
+    [Required, MaxLength(100)] public string Username { get; set; } = string.Empty;
+    [Required, MaxLength(150)] public string FullName { get; set; } = string.Empty;
+    [Required, MinLength(6)] public string Password { get; set; } = string.Empty;
+    [Required] public string Role { get; set; } = string.Empty;
+    public string? TenantCode { get; set; }
+}
+
+public class AccountUpdateRequest
+{
+    [Required, MaxLength(150)] public string FullName { get; set; } = string.Empty;
+    [Required] public string Role { get; set; } = string.Empty;
+    public string? TenantCode { get; set; }
+    public string? NewPassword { get; set; } // Optional on edit; hashed if provided
+    public bool IsActive { get; set; } = true;
+}
+
+public class ResetPasswordRequest
+{
+    [Required, MinLength(6)] public string NewPassword { get; set; } = string.Empty;
+}
+
+[ApiController]
+public class AccountsController(
+    MasterCrmDBContext masterDb,
+    ITenantContextProvider tenantProvider) : ControllerBase
+{
+    // Returns safe DTO without PasswordHash
+    private static object ToSafeDto(AppUser u) => new
+    {
+        u.AppUserId,
+        u.Username,
+        u.FullName,
+        u.Role,
+        u.TenantCode,
+        u.IsActive
+    };
+
+    [HttpGet("system/accounts")]
+    public async Task<IActionResult> GetAccounts()
+    {
+        if (!tenantProvider.IsAuthenticated) return Unauthorized();
+
+        var query = masterDb.AppUsers.AsNoTracking().Where(u => !u.IsArchived);
+
+        if (tenantProvider.CurrentRole == "Super Admin")
+        {
+            // Super Admin manages Admin accounts across all tenants only
+            var admins = await query.Where(u => u.Role == "Admin").OrderBy(u => u.TenantCode).ToListAsync();
+            return Ok(admins.Select(ToSafeDto));
+        }
+
+        if (tenantProvider.CurrentRole == "Admin")
+        {
+            // Admin sees ONLY Staff and Manager accounts inside their own assigned tenant
+            var myTenant = TenantContextProvider.NormalizeTenant(tenantProvider.CurrentTenant);
+            var staffAndManagers = await query
+                .Where(u => u.TenantCode == myTenant && (u.Role == "Manager" || u.Role == "Staff"))
+                .OrderBy(u => u.Role)
+                .ToListAsync();
+            return Ok(staffAndManagers.Select(ToSafeDto));
+        }
+
+        return StatusCode(403, new { message = "Managers and Staff cannot access Account Management." });
+    }
+
+    [HttpPost("system/accounts")]
+    public async Task<IActionResult> CreateAccount([FromBody] AccountCreateRequest req)
+    {
+        if (!tenantProvider.IsAuthenticated) return Unauthorized();
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+
+        if (await masterDb.AppUsers.AnyAsync(u => u.Username == req.Username.Trim() && !u.IsArchived))
+            return BadRequest(new { message = "Username already exists." });
+
+        string? assignedTenant;
+        if (tenantProvider.CurrentRole == "Super Admin")
+        {
+            if (req.Role != "Admin")
+                return StatusCode(403, new { message = "Super Admin can only create Admin accounts in Account Management." });
+            assignedTenant = TenantContextProvider.NormalizeTenant(req.TenantCode);
+        }
+        else if (tenantProvider.CurrentRole == "Admin")
+        {
+            if (req.Role is not ("Manager" or "Staff"))
+                return StatusCode(403, new { message = "Admins can only create Manager or Staff accounts." });
+            // Ignore any frontend-supplied tenant and enforce Admin's own tenant
+            assignedTenant = TenantContextProvider.NormalizeTenant(tenantProvider.CurrentTenant);
+        }
+        else
+        {
+            return StatusCode(403, new { message = "Unauthorized role." });
+        }
+
+        var user = new AppUser
+        {
+            Username = req.Username.Trim(),
+            FullName = req.FullName.Trim(),
+            PasswordHash = PasswordHasher.HashPassword(req.Password),
+            Role = req.Role,
+            TenantCode = assignedTenant,
+            IsActive = true,
+            UpdatedAt = DateTime.UtcNow
+        };
+
+        masterDb.AppUsers.Add(user);
+        await masterDb.SaveChangesAsync();
+        return Ok(ToSafeDto(user));
+    }
+
+    [HttpPut("system/accounts/{id:int}")]
+    public async Task<IActionResult> UpdateAccount(int id, [FromBody] AccountUpdateRequest req)
+    {
+        if (!tenantProvider.IsAuthenticated) return Unauthorized();
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+
+        var target = await masterDb.AppUsers.FirstOrDefaultAsync(u => u.AppUserId == id && !u.IsArchived);
+        if (target is null) return NotFound();
+
+        if (tenantProvider.CurrentRole == "Super Admin")
+        {
+            if (target.Role != "Admin" || req.Role != "Admin")
+                return StatusCode(403, new { message = "Super Admin can only edit Admin accounts here." });
+            target.TenantCode = TenantContextProvider.NormalizeTenant(req.TenantCode);
+        }
+        else if (tenantProvider.CurrentRole == "Admin")
+        {
+            var myTenant = TenantContextProvider.NormalizeTenant(tenantProvider.CurrentTenant);
+            if (target.TenantCode != myTenant || target.Role is not ("Manager" or "Staff"))
+                return StatusCode(403, new { message = "Cross-tenant or privileged account modification blocked." });
+            if (req.Role is not ("Manager" or "Staff"))
+                return StatusCode(403, new { message = "Admins can only assign Manager or Staff roles." });
+            target.TenantCode = myTenant;
+        }
+        else
+        {
+            return StatusCode(403, new { message = "Unauthorized role." });
+        }
+
+        target.FullName = req.FullName.Trim();
+        target.Role = req.Role;
+        target.IsActive = req.IsActive;
+        if (!string.IsNullOrWhiteSpace(req.NewPassword))
+            target.PasswordHash = PasswordHasher.HashPassword(req.NewPassword);
+        target.UpdatedAt = DateTime.UtcNow;
+
+        await masterDb.SaveChangesAsync();
+        return Ok(ToSafeDto(target));
+    }
+
+    [HttpPost("system/accounts/{id:int}/reset-password")]
+    public async Task<IActionResult> ResetPassword(int id, [FromBody] ResetPasswordRequest req)
+    {
+        if (!tenantProvider.IsAuthenticated) return Unauthorized();
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+
+        var target = await masterDb.AppUsers.FirstOrDefaultAsync(u => u.AppUserId == id && !u.IsArchived);
+        if (target is null) return NotFound();
+
+        if (tenantProvider.CurrentRole == "Super Admin" && target.Role != "Admin")
+            return StatusCode(403, new { message = "Super Admin resets Admin passwords only." });
+
+        if (tenantProvider.CurrentRole == "Admin")
+        {
+            var myTenant = TenantContextProvider.NormalizeTenant(tenantProvider.CurrentTenant);
+            if (target.TenantCode != myTenant || target.Role is not ("Manager" or "Staff"))
+                return StatusCode(403, new { message = "Cannot reset password outside your tenant." });
+        }
+
+        target.PasswordHash = PasswordHasher.HashPassword(req.NewPassword);
+        target.UpdatedAt = DateTime.UtcNow;
+        await masterDb.SaveChangesAsync();
+        return Ok(new { message = "Password updated securely." });
+    }
+
+    [HttpDelete("system/accounts/{id:int}")]
+    public async Task<IActionResult> DeleteAccount(int id)
+    {
+        if (!tenantProvider.IsAuthenticated) return Unauthorized();
+
+        var target = await masterDb.AppUsers.FirstOrDefaultAsync(u => u.AppUserId == id && !u.IsArchived);
+        if (target is null) return NotFound();
+
+        if (tenantProvider.CurrentRole == "Super Admin")
+        {
+            if (target.Role != "Admin")
+                return StatusCode(403, new { message = "Super Admin can only delete Admin accounts here." });
+        }
+        else if (tenantProvider.CurrentRole == "Admin")
+        {
+            var myTenant = TenantContextProvider.NormalizeTenant(tenantProvider.CurrentTenant);
+            if (target.TenantCode != myTenant || target.Role is not ("Manager" or "Staff"))
+                return StatusCode(403, new { message = "Cannot delete accounts belonging to another tenant." });
+        }
+        else
+        {
+            return StatusCode(403, new { message = "Unauthorized role." });
+        }
+
+        target.IsArchived = true;
+        target.IsActive = false;
+        target.ArchivedAt = DateTime.UtcNow;
+        target.ArchiveReason = $"Deleted by {tenantProvider.CurrentActor} ({tenantProvider.CurrentRole})";
+        await masterDb.SaveChangesAsync();
+        return Ok();
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Controllers\AuthController.cs
+================================================================================
+using System;
+using System.ComponentModel.DataAnnotations;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Security;
+using CRMCoffeeShop.infrastructure.data;
+using CRMCoffeeShop.infrastructure.security;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+public class LoginRequest
+{
+    [Required] public string Username { get; set; } = string.Empty;
+    [Required] public string Password { get; set; } = string.Empty;
+}
+
+[ApiController]
+public class AuthController(MasterCrmDBContext masterDb, SessionTokenService tokenService) : ControllerBase
+{
+    [HttpPost("auth/login")]
+    public async Task<IActionResult> Login([FromBody] LoginRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+
+        var user = await masterDb.AppUsers
+            .AsNoTracking()
+            .FirstOrDefaultAsync(u => u.Username == request.Username.Trim() && !u.IsArchived && u.IsActive);
+
+        if (user is null || !PasswordHasher.VerifyPassword(request.Password, user.PasswordHash))
+            return Unauthorized(new { message = "Invalid username or password." });
+
+        if (user.Role != "Super Admin" && string.IsNullOrWhiteSpace(user.TenantCode))
+            return StatusCode(403, new { message = "Account is not assigned to a tenant. Contact Super Admin." });
+
+        var payload = new AuthSessionPayload(
+            user.AppUserId,
+            user.Username,
+            user.FullName,
+            user.Role,
+            user.TenantCode,
+            DateTime.UtcNow.AddHours(12));
+
+        var token = tokenService.CreateToken(payload);
+
+        return Ok(new
+        {
+            token,
+            userId = user.AppUserId,
+            username = user.Username,
+            fullName = user.FullName,
+            role = user.Role,
+            tenantCode = user.TenantCode
+        });
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Controllers\BiAnalyticsController.cs
+================================================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers
+{
+    [ApiController]
+    public class BiAnalyticsController : ControllerBase
+    {
+        private readonly IBiAnalyticsService _biService;
+
+        public BiAnalyticsController(IBiAnalyticsService biService)
+        {
+            _biService = biService;
+        }
+
+        [HttpGet("manager/bi/dashboard")]
+        public async Task<IActionResult> GetDashboard(
+            [FromQuery] DateTime? fromDate = null,
+            [FromQuery] DateTime? toDate = null,
+            [FromQuery] int? inactiveDays = null)
+        {
+            return Ok(await _biService.GetComprehensiveDashboardAsync(fromDate, toDate, inactiveDays));
+        }
+
+        [HttpPut("manager/bi/actions/{actionKey}/status")]
+        public async Task<IActionResult> UpdateActionStatus(string actionKey, [FromBody] UpdateBiActionStatusRequest request)
+        {
+            try
+            {
+                await _biService.UpdateActionStatusAsync(actionKey, request.Status);
+                return Ok(new { message = "Action status updated." });
+            }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+            catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Controllers\BranchesController.cs
+================================================================================
+using System.Threading.Tasks;
+using CRMCoffeeShop.domain.entities;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class BranchesController(MasterCrmDBContext masterDb) : ControllerBase
+{
+    [HttpGet("system/branches")]
+    public async Task<IActionResult> GetAll() =>
+        Ok(await masterDb.Companies.AsNoTracking().ToListAsync());
+
+    [HttpPost("system/branches")]
+    public async Task<IActionResult> Save([FromBody] Company branch)
+    {
+        if (branch.CompanyId == 0) masterDb.Companies.Add(branch);
+        else masterDb.Companies.Update(branch);
+
+        await masterDb.SaveChangesAsync();
+        return Ok(branch);
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Controllers\CustomersController.cs
+================================================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class CustomersController(ICustomerService service) : ControllerBase
+{
+    [HttpGet("manager/customers")]
+    public async Task<IActionResult> GetAll([FromQuery] bool archived = false) =>
+        Ok(await service.GetAllAsync(archived));
+
+    [HttpPost("staff/customers")]
+    public async Task<IActionResult> Create([FromBody] CustomerRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return Ok(await service.CreateAsync(request)); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPut("manager/customers/{id:int}")]
+    public async Task<IActionResult> Update(int id, [FromBody] CustomerRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await service.UpdateAsync(id, request) is { } c ? Ok(c) : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpDelete("staff/customers/{id:int}")]
+    public async Task<IActionResult> Delete(int id)
+    {
+        try
+        {
+            return await service.DeleteCustomerAsync(id) ? Ok() : NotFound();
+        }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/customers/{id:int}/archive")]
+    public async Task<IActionResult> Archive(int id, [FromBody] ArchiveRequest request)
+    {
+        try { return await service.ArchiveAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/customers/{id:int}/restore")]
+    public async Task<IActionResult> Restore(int id, [FromBody] RestoreRequest request)
+    {
+        try { return await service.RestoreAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Controllers\FunctionRoomsController.cs
+================================================================================
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using CRMCoffeeShop.domain.entities;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class FunctionRoomsController(ITenantContextProvider tenantProvider) : ControllerBase
+{
+    [HttpGet("admin/rooms")]
+    public async Task<IActionResult> GetAll()
+    {
+        using var db = tenantProvider.CreateActiveDbContext();
+        return Ok(await db.FunctionRooms.AsNoTracking().Where(r => !r.IsArchived).ToListAsync());
+    }
+
+    [HttpPost("admin/rooms")]
+    public async Task<IActionResult> Save([FromBody] FunctionRoom room)
+    {
+        using var db = tenantProvider.CreateActiveDbContext();
+        room.UpdatedAt = DateTime.UtcNow;
+        room.IsSynced = false;
+
+        if (room.FunctionRoomId == 0) db.FunctionRooms.Add(room);
+        else db.FunctionRooms.Update(room);
+
+        await db.SaveChangesAsync();
+        return Ok(room);
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Controllers\PaymentsController.cs
+================================================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class PaymentsController(IPaymentService service) : ControllerBase
+{
+    [HttpGet("manager/payments")]
+    public async Task<IActionResult> GetAll(
+        [FromQuery] string? search = null,
+        [FromQuery] string? method = null,
+        [FromQuery] DateTime? fromDate = null,
+        [FromQuery] DateTime? toDate = null)
+    {
+        return Ok(await service.GetAllAsync(search, method, fromDate, toDate));
+    }
+
+    [HttpGet("manager/payments/{id:int}")]
+    public async Task<IActionResult> GetById(int id)
+    {
+        var payment = await service.GetByIdAsync(id);
+        return payment is null ? NotFound() : Ok(payment);
+    }
+
+    [HttpGet("manager/payments/customer/{customerId:int}")]
+    public async Task<IActionResult> GetByCustomer(int customerId)
+    {
+        var history = await service.GetCustomerHistoryAsync(customerId);
+        return history is null ? NotFound() : Ok(history);
+    }
+
+    [HttpPut("manager/payments/{id:int}/correct")]
+    public async Task<IActionResult> Correct(int id, [FromBody] PaymentCorrectionRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try
+        {
+            var updated = await service.CorrectPaymentAsync(id, request);
+            return updated is null ? NotFound() : Ok(updated);
+        }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/payments/{id:int}/void")]
+    public async Task<IActionResult> Void(int id, [FromBody] PaymentVoidRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try
+        {
+            var voided = await service.VoidPaymentAsync(id, request);
+            return voided is null ? NotFound() : Ok(voided);
+        }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    // Permanent deletion is strictly disallowed for audit preservation
+    [HttpDelete("manager/payments/{id:int}")]
+    public IActionResult Delete(int id)
+    {
+        return StatusCode(405, new { message = "Payment records cannot be permanently deleted. Use Void with an audit reason instead." });
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Controllers\ProductsController.cs
+================================================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class ProductsController(IProductService service) : ControllerBase
+{
+    [HttpGet("manager/products")]
+    public async Task<IActionResult> GetAll([FromQuery] bool archived = false) =>
+        Ok(await service.GetAllAsync(archived));
+
+    [HttpPost("manager/products")]
+    public async Task<IActionResult> Create([FromBody] ProductRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return Ok(await service.CreateAsync(request)); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPut("manager/products/{id:int}")]
+    public async Task<IActionResult> Update(int id, [FromBody] ProductRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await service.UpdateAsync(id, request) is { } p ? Ok(p) : NotFound(); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/products/{id:int}/archive")]
+    public async Task<IActionResult> Archive(int id, [FromBody] ArchiveRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await service.ArchiveAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/products/{id:int}/restore")]
+    public async Task<IActionResult> Restore(int id, [FromBody] RestoreRequest request)
+    {
+        try { return await service.RestoreAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Controllers\PurchasesController.cs
+================================================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class PurchasesController(IPurchaseService service) : ControllerBase
+{
+    [HttpGet("manager/purchases")]
+    public async Task<IActionResult> GetAll([FromQuery] bool archived = false) =>
+        Ok(await service.GetAllAsync(archived));
+
+    [HttpGet("manager/purchases/{id:int}")]
+    public async Task<IActionResult> GetById(int id) =>
+        await service.GetAsync(id) is { } p ? Ok(p) : NotFound();
+
+    [HttpPost("staff/purchases")]
+    public async Task<IActionResult> Create([FromBody] PurchaseRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return Ok(await service.CreateAsync(request)); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPut("manager/purchases/{id:int}")]
+    public async Task<IActionResult> Update(int id, [FromBody] PurchaseRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await service.UpdateAsync(id, request) is { } p ? Ok(p) : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/purchases/{id:int}/archive")]
+    public async Task<IActionResult> Archive(int id, [FromBody] ArchiveRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await service.ArchiveAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/purchases/{id:int}/restore")]
+    public async Task<IActionResult> Restore(int id, [FromBody] RestoreRequest request)
+    {
+        try { return await service.RestoreAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Controllers\ReportsController.cs
+================================================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers
+{
+    [ApiController]
+    public class ReportsController : ControllerBase
+    {
+        private readonly IReportsService _reportsService;
+
+        public ReportsController(IReportsService reportsService)
+        {
+            _reportsService = reportsService;
+        }
+
+        [HttpGet("manager/reports/data")]
+        public async Task<IActionResult> GetStructuredReport(
+            [FromQuery] string type = "Customer Activity Report",
+            [FromQuery] DateTime? fromDate = null,
+            [FromQuery] DateTime? toDate = null)
+        {
+            return Ok(await _reportsService.GenerateReportAsync(type, fromDate, toDate));
+        }
+    }
+} 
+
+================================================================================
+FILE: CRMCoffeeShop.api\Controllers\RetentionController.cs
+================================================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers
+{
+    [ApiController]
+    public class RetentionController : ControllerBase
+    {
+        private readonly IRetentionService _retentionService;
+
+        public RetentionController(IRetentionService retentionService)
+        {
+            _retentionService = retentionService;
+        }
+
+        [HttpGet("manager/retention/rewards")]
+        public async Task<IActionResult> GetRewards() => Ok(await _retentionService.GetRewardsAsync());
+
+        [HttpPost("manager/retention/rewards")]
+        public async Task<IActionResult> CreateReward([FromBody] LoyaltyRewardRequest request)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            try { return Ok(await _retentionService.SaveRewardAsync(request)); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+            catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+        }
+
+        [HttpPut("manager/retention/rewards/{id:int}")]
+        public async Task<IActionResult> UpdateReward(int id, [FromBody] LoyaltyRewardRequest request)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            try { return Ok(await _retentionService.SaveRewardAsync(request, id)); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+            catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+        }
+
+        [HttpPost("manager/retention/rewards/redeem")]
+        public async Task<IActionResult> RedeemReward([FromBody] RedeemRewardRequest request)
+        {
+            try { return Ok(await _retentionService.RedeemRewardAsync(request)); }
+            catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+        }
+
+        [HttpGet("manager/retention/redemptions")]
+        public async Task<IActionResult> GetRedemptions() => Ok(await _retentionService.GetRedemptionHistoryAsync());
+
+        [HttpGet("manager/retention/promotions")]
+        public async Task<IActionResult> GetPromotions() => Ok(await _retentionService.GetSegmentPromotionsAsync());
+
+        [HttpPost("manager/retention/promotions")]
+        public async Task<IActionResult> CreatePromotion([FromBody] SegmentPromotionRequest request)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            try { return Ok(await _retentionService.CreateSegmentPromotionAsync(request)); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+            catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+        }
+
+        [HttpGet("manager/retention/inactive-customers")]
+        public async Task<IActionResult> GetInactiveCustomers() => Ok(await _retentionService.GetInactiveCustomersAsync());
+
+        [HttpPost("manager/retention/reengagement")]
+        public async Task<IActionResult> CreateReengagement([FromBody] SegmentPromotionRequest request)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            try { return Ok(await _retentionService.CreateReengagementCampaignAsync(request)); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+            catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Controllers\SupportTicketsController.cs
+================================================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class SupportTicketsController(ISupportTicketService service) : ControllerBase
+{
+    [HttpGet("manager/customer-support")]
+    public async Task<IActionResult> GetAll([FromQuery] bool archived = false) =>
+        Ok(await service.GetAllAsync(archived));
+
+    [HttpPost("manager/customer-support")]
+    public async Task<IActionResult> Create([FromBody] SupportTicketRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return Ok(await service.CreateAsync(request)); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPut("manager/customer-support/{id:int}")]
+    public async Task<IActionResult> Update(int id, [FromBody] SupportTicketRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await service.UpdateAsync(id, request) is { } t ? Ok(t) : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPut("manager/customer-support/{id:int}/resolve")]
+    public async Task<IActionResult> Resolve(int id)
+    {
+        try { return await service.ResolveAsync(id) is { } t ? Ok(t) : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/customer-support/{id:int}/archive")]
+    public async Task<IActionResult> Archive(int id, [FromBody] ArchiveRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await service.ArchiveAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/customer-support/{id:int}/restore")]
+    public async Task<IActionResult> Restore(int id, [FromBody] RestoreRequest request)
+    {
+        try { return await service.RestoreAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Controllers\SyncController.cs
+================================================================================
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+[Route("system/sync")]
+public class SyncController : ControllerBase
+{
+    private readonly ICloudSyncService _syncService;
+    private readonly ITenantContextProvider _tenantProvider;
+
+    public SyncController(ICloudSyncService syncService, ITenantContextProvider tenantProvider)
+    {
+        _syncService = syncService;
+        _tenantProvider = tenantProvider;
+    }
+
+    [HttpGet("status")]
+    public async Task<ActionResult<SyncStatusDto>> GetStatus([FromQuery] string? tenantCode = null)
+    {
+        try
+        {
+            if (CloudBackupBackgroundService.LastAutoBackupStatus.LastSyncTime.HasValue)
+                return Ok(CloudBackupBackgroundService.LastAutoBackupStatus);
+
+            var status = await _syncService.GetSyncStatusAsync(tenantCode);
+            return Ok(status);
+        }
+        catch (Exception ex)
+        {
+            return Ok(new SyncStatusDto
+            {
+                TenantCode = tenantCode ?? "TenantA",
+                IsCloudReachable = false,
+                Message = $"Sync status check failed: {ex.Message}"
+            });
+        }
+    }
+
+    [HttpPost("run")]
+    public async Task<ActionResult<SyncStatusDto>> RunSync([FromQuery] string? tenantCode = null)
+    {
+        try
+        {
+            var result = (_tenantProvider.CurrentRole == "Super Admin" && string.IsNullOrWhiteSpace(tenantCode))
+                ? await _syncService.SyncFullSystemToCloudAsync()
+                : await _syncService.SyncTenantToCloudAsync(tenantCode);
+
+            CloudBackupBackgroundService.LastAutoBackupStatus = result;
+            return Ok(result);
+        }
+        catch (Exception ex)
+        {
+            return Ok(new SyncStatusDto
+            {
+                TenantCode = tenantCode ?? "ALL",
+                IsCloudReachable = false,
+                Message = $"Cloud sync error: {ex.Message}"
+            });
+        }
+    }
+
+    [HttpPost("run-all")]
+    public async Task<ActionResult<List<SyncStatusDto>>> RunSyncAll()
+    {
+        try
+        {
+            var results = await _syncService.SyncAllTenantsToCloudAsync();
+            return Ok(results);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(403, new { message = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { message = $"Global cloud sync error: {ex.Message}" });
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Controllers\SystemSettingsController.cs
+================================================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.domain.entities;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class SystemSettingsController(MasterCrmDBContext masterDb) : ControllerBase
+{
+    [HttpGet("system/settings")]
+    public async Task<IActionResult> GetAll() =>
+        Ok(await masterDb.SystemSettings.AsNoTracking().ToListAsync());
+
+    [HttpPost("system/settings")]
+    public async Task<IActionResult> Save([FromBody] SystemSetting setting)
+    {
+        var existing = await masterDb.SystemSettings.FindAsync(setting.SystemSettingId);
+        if (existing is null) return NotFound();
+
+        existing.SettingValue = setting.SettingValue;
+        existing.UpdatedAt = DateTime.UtcNow;
+        await masterDb.SaveChangesAsync();
+        return Ok(existing);
+    }
+}
+
+
+
+================================================================================
+FILE: CRMCoffeeShop.api\CRMCoffeeShop.api.csproj
+================================================================================
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.0">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CRMCoffeeShop.Domain\CRMCoffeeShop.domain.csproj" />
+    <ProjectReference Include="..\CRMCoffeeShop.Infrastructure\CRMCoffeeShop.infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
+
+
+================================================================================
+FILE: CRMCoffeeShop.api\Dtos\BiAndRetentionDtos.cs
+================================================================================
+using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+
+namespace CRMCoffeeShop.api.Dtos;
+
+public class BiCustomerDetailDto
+{
+    public int CustomerId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public string EmailAddress { get; set; } = string.Empty;
+    public string Segment { get; set; } = string.Empty;
+    public int PurchaseCount { get; set; }
+    public decimal TotalSpent { get; set; }
+    public int LoyaltyPoints { get; set; }
+    public DateTime RegisteredAt { get; set; }
+    public DateTime? LastPurchaseDate { get; set; }
+    public int? DaysSinceLastPurchase { get; set; }
+    public string PreviousActivitySummary { get; set; } = string.Empty;
+}
+
+public class BiProductDrilldownDto
+{
+    public int ProductId { get; set; }
+    public string ProductName { get; set; } = string.Empty;
+    public int TotalQuantity { get; set; }
+    public decimal TotalRevenue { get; set; }
+    public List<BiProductPurchaseRowDto> Purchases { get; set; } = new();
+}
+
+public class BiProductPurchaseRowDto
+{
+    public int PurchaseId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public int Quantity { get; set; }
+    public decimal SubTotal { get; set; }
+    public DateTime PurchaseDate { get; set; }
+}
+
+public class BiSupportRecordDto
+{
+    public int CustomerSupportId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public string Type { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; }
+}
+
+public class BiRetentionTrendPointDto
+{
+    public string MonthLabel { get; set; } = string.Empty;
+    public int RetainedCustomers { get; set; }
+    public int ChurnedCustomers { get; set; }
+    public decimal RetentionRatePercent { get; set; }
+}
+
+public class BiRecommendedActionDto
+{
+    public string ActionKey { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string BiFinding { get; set; } = string.Empty;
+    public string RecommendedAction { get; set; } = string.Empty;
+    public string Reason { get; set; } = string.Empty;
+    public string Status { get; set; } = "Pending"; // Pending, In Progress, Completed
+    public string DrilldownType { get; set; } = string.Empty; // InactiveCustomers, RepeatCustomers, Complaints, TopProducts
+}
+
+public class UpdateBiActionStatusRequest
+{
+    [Required] public string Status { get; set; } = "Pending";
+}
+
+public class ComprehensiveBiDashboardDto
+{
+    public string TenantCode { get; set; } = string.Empty;
+    public int InactivityThresholdDays { get; set; } = 30;
+    public DateTime FromDate { get; set; }
+    public DateTime ToDate { get; set; }
+
+    // 6 Core KPIs
+    public int TotalCustomers { get; set; }
+    public int NewCustomers { get; set; }
+    public int RepeatCustomers { get; set; }
+    public decimal CustomerRetentionRate { get; set; }
+    public int InactiveCustomers { get; set; }
+    public decimal AveragePurchaseFrequency { get; set; }
+
+    // KPI Drilldown Lists
+    public List<BiCustomerDetailDto> AllCustomerDetails { get; set; } = new();
+    public List<BiCustomerDetailDto> NewCustomerDetails { get; set; } = new();
+    public List<BiCustomerDetailDto> RepeatCustomerDetails { get; set; } = new();
+    public List<BiCustomerDetailDto> RetainedCustomerDetails { get; set; } = new();
+    public List<BiCustomerDetailDto> InactiveCustomerDetails { get; set; } = new();
+    public List<BiCustomerDetailDto> NeverPurchasedDetails { get; set; } = new();
+
+    // 6 Graphs
+    public List<ChartPointDto> CustomerGrowthOverTime { get; set; } = new();
+    public List<ChartPointDto> CustomerSegmentation { get; set; } = new();
+    public List<ChartPointDto> PurchaseFrequencyDistribution { get; set; } = new();
+    public List<ChartPointDto> MostPreferredProducts { get; set; } = new();
+    public List<BiRetentionTrendPointDto> RetentionVsLossTrend { get; set; } = new();
+    public List<ChartPointDto> SupportAnalysis { get; set; } = new();
+
+    // Graph Drilldown Collections
+    public List<BiProductDrilldownDto> ProductDrilldowns { get; set; } = new();
+    public List<BiSupportRecordDto> SupportRecords { get; set; } = new();
+
+    // Recommended Actions
+    public List<BiRecommendedActionDto> RecommendedActions { get; set; } = new();
+}
+
+// ---------- Retention Management DTOs ----------
+public class LoyaltyRewardRequest
+{
+    [Required, MaxLength(200)] public string RewardName { get; set; } = string.Empty;
+    [MaxLength(500)] public string Description { get; set; } = string.Empty;
+    [Range(1, 100_000)] public int PointsRequired { get; set; }
+    [Required, MaxLength(100)] public string RewardValueDisplay { get; set; } = string.Empty;
+    public bool IsActive { get; set; } = true;
+}
+
+public class RedeemRewardRequest
+{
+    public int CustomerId { get; set; }
+    public int LoyaltyRewardId { get; set; }
+}
+
+public class RewardRedemptionDto
+{
+    public int RewardRedemptionId { get; set; }
+    public int CustomerId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public int LoyaltyRewardId { get; set; }
+    public string RewardName { get; set; } = string.Empty;
+    public int PointsUsed { get; set; }
+    public DateTime RedeemedAt { get; set; }
+    public string RedeemedBy { get; set; } = string.Empty;
+}
+
+public class SegmentPromotionRequest
+{
+    [Required, MaxLength(200)] public string PromoName { get; set; } = string.Empty;
+    [MaxLength(500)] public string Description { get; set; } = string.Empty;
+    [Required, MaxLength(100)] public string DiscountDisplay { get; set; } = string.Empty;
+    [Range(0, 100)] public decimal DiscountPercent { get; set; }
+    [Required] public string TargetSegment { get; set; } = "All"; // All, New, Regular, High-Value, Inactive
+    public DateTime StartDate { get; set; } = DateTime.UtcNow.Date;
+    public DateTime EndDate { get; set; } = DateTime.UtcNow.Date.AddDays(30);
+    public bool IsActive { get; set; } = true;
+    public List<int>? SpecificCustomerIds { get; set; }
+}
+
+public class SegmentPromotionDto
+{
+    public int PromotionId { get; set; }
+    public string PromoName { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string DiscountDisplay { get; set; } = string.Empty;
+    public decimal DiscountPercent { get; set; }
+    public string TargetSegment { get; set; } = "All";
+    public DateTime StartDate { get; set; }
+    public DateTime EndDate { get; set; }
+    public string ComputedStatus { get; set; } = "Active"; // Active, Scheduled, Expired
+    public int TargetedCustomerCount { get; set; }
+    public int ConvertedPurchaseCount { get; set; }
+    public decimal ConversionRatePercent { get; set; }
+    public List<PromotionParticipantDto> Participants { get; set; } = new();
+}
+
+public class PromotionParticipantDto
+{
+    public int CustomerId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public string EmailAddress { get; set; } = string.Empty;
+    public DateTime AssignedAt { get; set; }
+    public bool HasPurchasedAfter { get; set; }
+    public DateTime? ResultingPurchaseDate { get; set; }
+}
+
+public class GeneratedReportDto
+{
+    public string ReportType { get; set; } = string.Empty;
+    public string TenantCode { get; set; } = string.Empty;
+    public DateTime FromDate { get; set; }
+    public DateTime ToDate { get; set; }
+    public string SummaryText { get; set; } = string.Empty;
+    public List<string> Columns { get; set; } = new();
+    public List<Dictionary<string, string>> Rows { get; set; } = new();
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Dtos\CrmDtos.cs
+================================================================================
+using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+
+namespace CRMCoffeeShop.api.Dtos;
+
+public class ArchiveRequest
+{
+    [Required(ErrorMessage = "A reason is required to archive.")]
+    public string Reason { get; set; } = string.Empty;
+}
+
+public class RestoreRequest
+{
+    public string Reason { get; set; } = "Restored by authorized user";
+}
+
+// ---------- Customers ----------
+public class CustomerRequest
+{
+    [Required, MaxLength(100)] public string FirstName { get; set; } = string.Empty;
+    [MaxLength(100)] public string? MiddleName { get; set; }
+    [Required, MaxLength(100)] public string LastName { get; set; } = string.Empty;
+    [Required, EmailAddress, MaxLength(256)] public string EmailAddress { get; set; } = string.Empty;
+}
+
+// ---------- Products ----------
+public class ProductRequest
+{
+    [MaxLength(50)] public string? ProductCode { get; set; }
+    [Required, MaxLength(200)] public string ProductName { get; set; } = string.Empty;
+    [MaxLength(100)] public string Category { get; set; } = "Beverage";
+    [Range(0.01, 1_000_000)] public decimal UnitPrice { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+// ---------- Purchases ----------
+public class PurchaseItemRequest
+{
+    public int ProductId { get; set; }
+    [Range(1, 10_000)] public int Quantity { get; set; }
+}
+
+public class PurchaseRequest
+{
+    public int CustomerId { get; set; }
+    public string PaymentMethod { get; set; } = "Cash";
+    [MaxLength(500)] public string? PaymentNotes { get; set; }
+    [MinLength(1)] public List<PurchaseItemRequest> PurchaseItems { get; set; } = new();
+}
+
+public class PurchaseLineDto
+{
+    public int ProductId { get; set; }
+    public string ProductName { get; set; } = string.Empty;
+    public int Quantity { get; set; }
+    public decimal UnitPrice { get; set; }
+    public decimal SubTotal { get; set; }
+}
+
+public class PurchaseDto
+{
+    public int PurchaseId { get; set; }
+    public int CustomerId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public string ItemsSummary { get; set; } = string.Empty;
+    public decimal TotalAmount { get; set; }
+    public string PaymentMethod { get; set; } = "Cash";
+    public string TransactionId { get; set; } = string.Empty;
+    public string PaymentStatus { get; set; } = "Completed";
+    public string? PaymentNotes { get; set; }
+    public int PointsEarned { get; set; }
+    public DateTime PurchaseDate { get; set; }
+    public bool IsArchived { get; set; }
+    public string? ArchiveReason { get; set; }
+    public List<PurchaseLineDto> Items { get; set; } = new();
+}
+
+// ---------- Payments ----------
+public class PaymentDto
+{
+    public int PaymentId { get; set; }
+    public string TransactionId { get; set; } = string.Empty;
+    public int PurchaseId { get; set; }
+    public int CustomerId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public string CustomerEmail { get; set; } = string.Empty;
+    public decimal AmountPaid { get; set; }
+    public string PaymentMethod { get; set; } = "Cash";
+    public DateTime PaymentDate { get; set; }
+    public string Status { get; set; } = "Completed";
+    public string? Notes { get; set; }
+    public string RecordedBy { get; set; } = string.Empty;
+    public string? LastModifiedBy { get; set; }
+    public DateTime? LastModifiedAt { get; set; }
+    public string? LastActionReason { get; set; }
+    public string ItemsSummary { get; set; } = string.Empty;
+    public decimal PurchaseTotal { get; set; }
+}
+
+public class PaymentCorrectionRequest
+{
+    [Required, MaxLength(50)] public string PaymentMethod { get; set; } = "Cash";
+    [Range(0.01, 1_000_000)] public decimal AmountPaid { get; set; }
+    [MaxLength(500)] public string? Notes { get; set; }
+    [Required(ErrorMessage = "A reason is required when correcting a payment.")]
+    [MaxLength(500)]
+    public string Reason { get; set; } = string.Empty;
+}
+
+public class PaymentVoidRequest
+{
+    [Required(ErrorMessage = "A reason is required when voiding a payment.")]
+    [MaxLength(500)]
+    public string Reason { get; set; } = string.Empty;
+}
+
+public class CustomerPaymentHistoryDto
+{
+    public int CustomerId { get; set; }
+    public string CustomerName { get; set; } = string.Empty;
+    public string EmailAddress { get; set; } = string.Empty;
+    public decimal TotalAmountPaid { get; set; }
+    public int CompletedPaymentCount { get; set; }
+    public List<PaymentDto> Payments { get; set; } = new();
+}
+
+// ---------- Customer Support ----------
+public class SupportTicketRequest
+{
+    [Required] public string CustomerName { get; set; } = string.Empty;
+    [Required, MaxLength(50)] public string Type { get; set; } = "Inquiry";
+    [Required] public string Message { get; set; } = string.Empty;
+}
+
+// ---------- BI & Cloud Sync ----------
+public class ChartPointDto
+{
+    public string Label { get; set; } = string.Empty;
+    public decimal Value { get; set; }
+    public int SecondaryCount { get; set; }
+    public string DetailSummary { get; set; } = string.Empty;
+}
+
+public class SyncStatusDto
+{
+    public string TenantCode { get; set; } = string.Empty;
+    public bool IsCloudReachable { get; set; }
+    public int PendingLocalRecords { get; set; }
+    public int SyncedRecordsCount { get; set; }
+    public DateTime? LastSyncTime { get; set; }
+    public string Message { get; set; } = string.Empty;
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Dtos\SystemDtos.cs
+================================================================================
+using System.ComponentModel.DataAnnotations;
+
+namespace CRMCoffeeShop.api.Dtos;
+
+public class LoginRequest
+{
+    [Required] public string Username { get; set; } = string.Empty;
+    [Required] public string Password { get; set; } = string.Empty;
+}
+
+public class LoginResponseDto
+{
+    public string Token { get; set; } = string.Empty;
+    public int UserId { get; set; }
+    public string Username { get; set; } = string.Empty;
+    public string FullName { get; set; } = string.Empty;
+    public string Role { get; set; } = string.Empty;
+    public string? TenantCode { get; set; }
+}
+
+public class AccountDto
+{
+    public int AppUserId { get; set; }
+    public string Username { get; set; } = string.Empty;
+    public string FullName { get; set; } = string.Empty;
+    public string Role { get; set; } = string.Empty;
+    public string? TenantCode { get; set; }
+    public bool IsActive { get; set; }
+}
+
+public class AccountCreateRequest
+{
+    [Required, MaxLength(100)] public string Username { get; set; } = string.Empty;
+    [Required, MaxLength(150)] public string FullName { get; set; } = string.Empty;
+    [Required, MinLength(6)] public string Password { get; set; } = string.Empty;
+    [Required] public string Role { get; set; } = string.Empty;
+    public string? TenantCode { get; set; }
+}
+
+public class AccountUpdateRequest
+{
+    [Required, MaxLength(150)] public string FullName { get; set; } = string.Empty;
+    [Required] public string Role { get; set; } = string.Empty;
+    public string? TenantCode { get; set; }
+    public string? NewPassword { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+public class ResetPasswordRequest
+{
+    [Required, MinLength(6)] public string NewPassword { get; set; } = string.Empty;
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Program.cs
+================================================================================
+using System;
+using System.Linq;
+using CRMCoffeeShop.api.Security;
+using CRMCoffeeShop.api.Services;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.EntityFrameworkCore;
+
+var builder = WebApplication.CreateBuilder(args);
+
+var masterConn = builder.Configuration.GetConnectionString("MasterLocal")
+                 ?? builder.Configuration.GetConnectionString("MasterConnection")
+                 ?? "Server=(localdb)\\MSSQLLocalDB;Database=KopiCo_Master;Trusted_Connection=True;TrustServerCertificate=True;";
+
+builder.Services.AddDbContext<MasterCrmDBContext>(options =>
+    options.UseSqlServer(masterConn));
+
+builder.Services.AddSingleton<SessionTokenService>();
+builder.Services.AddScoped<ITenantContextProvider, TenantContextProvider>();
+builder.Services.AddScoped<ICustomerService, CustomerService>();
+builder.Services.AddScoped<IProductService, ProductService>();
+builder.Services.AddScoped<IPurchaseService, PurchaseService>();
+builder.Services.AddScoped<IPaymentService, PaymentService>();
+builder.Services.AddScoped<ISupportTicketService, SupportTicketService>();
+builder.Services.AddScoped<IBiAnalyticsService, BiAnalyticsService>();
+builder.Services.AddScoped<IRetentionService, RetentionService>();
+builder.Services.AddScoped<IReportsService, ReportsService>();
+builder.Services.AddScoped<ICloudSyncService, CloudSyncService>();
+builder.Services.AddHostedService<CloudBackupBackgroundService>();
+
+builder.Services.AddControllers();
+builder.Services.AddOpenApi();
+
+var app = builder.Build();
+
+using (var scope = app.Services.CreateScope())
+{
+    var masterDb = scope.ServiceProvider.GetRequiredService<MasterCrmDBContext>();
+    var tenantProvider = scope.ServiceProvider.GetRequiredService<ITenantContextProvider>();
+    DatabaseInitializer.InitializeAll(masterDb, tenantProvider);
+}
+
+app.Use(async (context, next) =>
+{
+    var path = context.Request.Path.Value?.ToLowerInvariant() ?? "";
+    if (path.StartsWith("/auth/login") || path.StartsWith("/openapi"))
+    {
+        await next();
+        return;
+    }
+
+    var tokenSvc = context.RequestServices.GetRequiredService<SessionTokenService>();
+    var authHeader = context.Request.Headers.Authorization.ToString();
+    var token = authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+        ? authHeader["Bearer ".Length..].Trim()
+        : null;
+
+    var session = tokenSvc.ValidateToken(token);
+    if (session is null)
+    {
+        context.Response.StatusCode = 401;
+        await context.Response.WriteAsJsonAsync(new { message = "Authentication required. Please log in." });
+        return;
+    }
+
+    if ((path.StartsWith("/system") || path.StartsWith("/admin")) &&
+        session.Role is not ("Super Admin" or "Admin"))
+    {
+        context.Response.StatusCode = 403;
+        await context.Response.WriteAsJsonAsync(new { message = "Access denied: Role does not have System/Admin privileges." });
+        return;
+    }
+
+    var provider = context.RequestServices.GetRequiredService<ITenantContextProvider>();
+    provider.IsAuthenticated = true;
+    provider.CurrentActor = session.Username;
+    provider.CurrentRole = session.Role;
+
+    var requestedTenant = context.Request.Headers["X-Tenant-Code"].FirstOrDefault();
+    if (session.Role == "Super Admin" && !string.IsNullOrWhiteSpace(requestedTenant) && requestedTenant != "ALL")
+    {
+        provider.CurrentTenant = requestedTenant;
+    }
+    else
+    {
+        provider.CurrentTenant = (string.IsNullOrWhiteSpace(session.TenantCode) || session.TenantCode == "ALL")
+            ? "TenantA"
+            : session.TenantCode;
+    }
+
+    await next();
+});
+
+app.MapControllers();
+app.Run();
+
+================================================================================
+FILE: CRMCoffeeShop.api\Services\BiAnalyticsService.cs
+================================================================================
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.domain.entities;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.EntityFrameworkCore;
+
+namespace CRMCoffeeShop.api.Services
+{
+    public interface IBiAnalyticsService
+    {
+        Task<ComprehensiveBiDashboardDto> GetComprehensiveDashboardAsync(DateTime? fromDate = null, DateTime? toDate = null, int? inactivityDaysOverride = null);
+        Task<bool> UpdateActionStatusAsync(string actionKey, string status);
+        Task<int> GetInactivityThresholdAsync();
+    }
+
+    public class BiAnalyticsService : IBiAnalyticsService
+    {
+        private readonly ITenantContextProvider _tenantProvider;
+        private readonly MasterCrmDBContext _masterDb;
+
+        public BiAnalyticsService(ITenantContextProvider tenantProvider, MasterCrmDBContext masterDb)
+        {
+            _tenantProvider = tenantProvider;
+            _masterDb = masterDb;
+        }
+
+        public async Task<int> GetInactivityThresholdAsync()
+        {
+            var setting = await _masterDb.SystemSettings.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.SettingKey == "InactiveDaysThreshold");
+            return int.TryParse(setting?.SettingValue, out int days) && days > 0 ? days : 30;
+        }
+
+        public async Task<bool> UpdateActionStatusAsync(string actionKey, string status)
+        {
+            if (_tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
+                throw new UnauthorizedAccessException("Only Managers or Admins can update BI action statuses.");
+
+            if (status is not ("Pending" or "In Progress" or "Completed"))
+                throw new ArgumentException("Status must be Pending, In Progress, or Completed.");
+
+            using var db = _tenantProvider.CreateActiveDbContext();
+            var existing = await db.BiActionRecords.FirstOrDefaultAsync(x => x.ActionKey == actionKey);
+            if (existing == null)
+            {
+                db.BiActionRecords.Add(new BiActionRecord
+                {
+                    ActionKey = actionKey,
+                    Status = status,
+                    UpdatedBy = _tenantProvider.CurrentActor,
+                    UpdatedAt = DateTime.UtcNow
+                });
+            }
+            else
+            {
+                existing.Status = status;
+                existing.UpdatedBy = _tenantProvider.CurrentActor;
+                existing.UpdatedAt = DateTime.UtcNow;
+            }
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                TenantCode = _tenantProvider.CurrentTenant,
+                EntityType = "BIAction",
+                EntityId = 0,
+                EntityName = actionKey,
+                Action = "StatusUpdated",
+                Reason = $"Marked BI Recommended Action '{actionKey}' as {status}",
+                PerformedBy = _tenantProvider.CurrentActor,
+                ActorRole = _tenantProvider.CurrentRole,
+                PerformedAt = DateTime.UtcNow
+            });
+
+            await db.SaveChangesAsync();
+            return true;
+        }
+
+        public async Task<ComprehensiveBiDashboardDto> GetComprehensiveDashboardAsync(
+            DateTime? fromDate = null,
+            DateTime? toDate = null,
+            int? inactivityDaysOverride = null)
+        {
+            using var db = _tenantProvider.CreateActiveDbContext();
+            var now = DateTime.UtcNow;
+            var end = (toDate ?? now).Date.AddDays(1).AddTicks(-1);
+            var start = (fromDate ?? now.AddMonths(-6)).Date;
+            int inactiveThreshold = inactivityDaysOverride is > 0
+                ? inactivityDaysOverride.Value
+                : await GetInactivityThresholdAsync();
+
+            var customers = await db.Customers.AsNoTracking()
+                .Where(c => !c.IsArchived)
+                .ToListAsync();
+
+            var allPurchases = await db.Purchases.AsNoTracking()
+                .Include(p => p.PurchaseItems)
+                .Where(p => !p.IsArchived)
+                .ToListAsync();
+
+            var periodPurchases = allPurchases
+                .Where(p => p.PurchaseDate >= start && p.PurchaseDate <= end)
+                .ToList();
+
+            var supports = await db.CustomerSupports.AsNoTracking()
+                .Where(s => !s.IsArchived && s.CreatedAt >= start && s.CreatedAt <= end)
+                .ToListAsync();
+
+            var actionRecords = await db.BiActionRecords.AsNoTracking()
+                .ToDictionaryAsync(a => a.ActionKey, a => a.Status);
+
+            var purchasesByCustomer = allPurchases
+                .GroupBy(p => p.CustomerId)
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.PurchaseDate).ToList());
+
+            var periodPurchasesByCustomer = periodPurchases
+                .GroupBy(p => p.CustomerId)
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.PurchaseDate).ToList());
+
+            var profiles = new List<BiCustomerDetailDto>();
+            foreach (var c in customers)
+            {
+                purchasesByCustomer.TryGetValue(c.CustomerId, out var custPurchases);
+                custPurchases ??= new List<Purchase>();
+
+                int totalCount = custPurchases.Count;
+                decimal totalSpent = custPurchases.Sum(p => p.TotalAmount);
+                DateTime? lastPurchase = custPurchases.FirstOrDefault()?.PurchaseDate;
+                int? daysSinceLast = lastPurchase.HasValue
+                    ? (int)Math.Floor((now.Date - lastPurchase.Value.Date).TotalDays)
+                    : null;
+
+                string segment;
+                if (totalCount == 0)
+                {
+                    segment = (now.Date - c.CreatedAt.Date).TotalDays <= inactiveThreshold
+                        ? "New"
+                        : "Never Purchased";
+                }
+                else if (daysSinceLast!.Value > inactiveThreshold)
+                {
+                    segment = "Inactive";
+                }
+                else if (totalCount >= 5 || totalSpent >= 50m)
+                {
+                    segment = "High-Value";
+                }
+                else if (totalCount >= 2)
+                {
+                    segment = "Regular";
+                }
+                else
+                {
+                    segment = "New";
+                }
+
+                string prevActivity = totalCount == 0
+                    ? "No purchases recorded yet"
+                    : $"{totalCount} purchase(s), Total {totalSpent:C2} (Last: {string.Join(", ", custPurchases.First().PurchaseItems.Select(i => $"{i.Quantity}x {i.ProductName}"))})";
+
+                profiles.Add(new BiCustomerDetailDto
+                {
+                    CustomerId = c.CustomerId,
+                    CustomerName = c.FullName,
+                    EmailAddress = c.EmailAddress,
+                    Segment = segment,
+                    PurchaseCount = totalCount,
+                    TotalSpent = totalSpent,
+                    LoyaltyPoints = c.LoyaltyPoints,
+                    RegisteredAt = c.CreatedAt,
+                    LastPurchaseDate = lastPurchase,
+                    DaysSinceLastPurchase = daysSinceLast,
+                    PreviousActivitySummary = prevActivity
+                });
+            }
+
+            int totalCustomers = profiles.Count;
+            var newCustomerList = profiles
+                .Where(p => p.RegisteredAt >= start && p.RegisteredAt <= end)
+                .OrderByDescending(p => p.RegisteredAt)
+                .ToList();
+
+            var repeatCustomerList = profiles
+                .Where(p => periodPurchasesByCustomer.TryGetValue(p.CustomerId, out var pp) && pp.Count >= 2)
+                .OrderByDescending(p => p.PurchaseCount)
+                .ToList();
+
+            var inactiveCustomerList = profiles
+                .Where(p => p.Segment == "Inactive")
+                .OrderByDescending(p => p.DaysSinceLastPurchase)
+                .ToList();
+
+            var neverPurchasedList = profiles
+                .Where(p => p.Segment == "Never Purchased")
+                .OrderBy(p => p.RegisteredAt)
+                .ToList();
+
+            var buyingCustomers = profiles.Where(p => p.PurchaseCount >= 1).ToList();
+            var retainedCustomers = buyingCustomers
+                .Where(p => p.PurchaseCount >= 2 && p.Segment != "Inactive")
+                .OrderByDescending(p => p.PurchaseCount)
+                .ToList();
+
+            decimal retentionRate = buyingCustomers.Count > 0
+                ? Math.Round((decimal)retainedCustomers.Count / buyingCustomers.Count * 100m, 1)
+                : 0m;
+
+            int activeBuyersInPeriod = periodPurchasesByCustomer.Count;
+            decimal avgFrequency = activeBuyersInPeriod > 0
+                ? Math.Round((decimal)periodPurchases.Count / activeBuyersInPeriod, 2)
+                : 0m;
+
+            var monthBuckets = BuildMonthSequence(start, end);
+            var growthPoints = monthBuckets.Select(m =>
+            {
+                int count = customers.Count(c => c.CreatedAt.Year == m.Year && c.CreatedAt.Month == m.Month);
+                return new ChartPointDto
+                {
+                    Label = m.ToString("MMM yyyy"),
+                    Value = count,
+                    SecondaryCount = count,
+                    DetailSummary = $"{count} new customer(s) registered in {m:MMMM yyyy}"
+                };
+            }).ToList();
+
+            string[] mainSegments = { "New", "Regular", "High-Value", "Inactive" };
+            int segmentedTotal = Math.Max(1, profiles.Count(p => mainSegments.Contains(p.Segment)));
+            var segmentationPoints = mainSegments.Select(seg =>
+            {
+                int count = profiles.Count(p => p.Segment == seg);
+                decimal pct = Math.Round((decimal)count / segmentedTotal * 100m, 1);
+                return new ChartPointDto
+                {
+                    Label = seg,
+                    Value = count,
+                    SecondaryCount = (int)Math.Round(pct),
+                    DetailSummary = $"{seg}: {count} customer(s) ({pct}%)"
+                };
+            }).ToList();
+
+            var freqBuckets = new[]
+            {
+                new { Label = "0 Purchases", Count = profiles.Count(p => p.PurchaseCount == 0) },
+                new { Label = "1 Purchase", Count = profiles.Count(p => p.PurchaseCount == 1) },
+                new { Label = "2–3 Purchases", Count = profiles.Count(p => p.PurchaseCount is >= 2 and <= 3) },
+                new { Label = "4–6 Purchases", Count = profiles.Count(p => p.PurchaseCount is >= 4 and <= 6) },
+                new { Label = "7+ Purchases", Count = profiles.Count(p => p.PurchaseCount >= 7) }
+            };
+            var frequencyPoints = freqBuckets.Select(b => new ChartPointDto
+            {
+                Label = b.Label,
+                Value = b.Count,
+                SecondaryCount = b.Count,
+                DetailSummary = $"{b.Count} customer(s) with {b.Label.ToLowerInvariant()}"
+            }).ToList();
+
+            var customerLookup = customers.ToDictionary(c => c.CustomerId, c => c.FullName);
+            var productGroups = periodPurchases
+                .SelectMany(p => p.PurchaseItems.Select(i => new { Purchase = p, Item = i }))
+                .GroupBy(x => new { x.Item.ProductId, x.Item.ProductName })
+                .Select(g => new BiProductDrilldownDto
+                {
+                    ProductId = g.Key.ProductId,
+                    ProductName = g.Key.ProductName,
+                    TotalQuantity = g.Sum(x => x.Item.Quantity),
+                    TotalRevenue = g.Sum(x => x.Item.SubTotal),
+                    Purchases = g.OrderByDescending(x => x.Purchase.PurchaseDate)
+                        .Select(x => new BiProductPurchaseRowDto
+                        {
+                            PurchaseId = x.Purchase.PurchaseId,
+                            CustomerName = customerLookup.TryGetValue(x.Purchase.CustomerId, out var cn) ? cn : $"Customer #{x.Purchase.CustomerId}",
+                            Quantity = x.Item.Quantity,
+                            SubTotal = x.Item.SubTotal,
+                            PurchaseDate = x.Purchase.PurchaseDate
+                        }).ToList()
+                })
+                .OrderByDescending(x => x.TotalQuantity)
+                .Take(5)
+                .ToList();
+
+            var topProductPoints = productGroups.Select(p => new ChartPointDto
+            {
+                Label = p.ProductName,
+                Value = p.TotalQuantity,
+                SecondaryCount = p.Purchases.Count,
+                DetailSummary = $"{p.ProductName}: {p.TotalQuantity} unit(s) sold ({p.TotalRevenue:C2})"
+            }).ToList();
+
+            var retentionTrend = monthBuckets.Select(m =>
+            {
+                var monthEnd = new DateTime(m.Year, m.Month, DateTime.DaysInMonth(m.Year, m.Month), 23, 59, 59, DateTimeKind.Utc);
+                var buyersUpToMonth = allPurchases
+                    .Where(p => p.PurchaseDate <= monthEnd)
+                    .GroupBy(p => p.CustomerId)
+                    .Select(g => new
+                    {
+                        CustomerId = g.Key,
+                        Count = g.Count(),
+                        LastDate = g.Max(x => x.PurchaseDate)
+                    })
+                    .ToList();
+
+                int retained = buyersUpToMonth.Count(b => b.Count >= 2 && (monthEnd.Date - b.LastDate.Date).TotalDays <= inactiveThreshold);
+                int churned = buyersUpToMonth.Count(b => (monthEnd.Date - b.LastDate.Date).TotalDays > inactiveThreshold);
+                decimal rate = buyersUpToMonth.Count > 0
+                    ? Math.Round((decimal)retained / buyersUpToMonth.Count * 100m, 1)
+                    : 0m;
+
+                return new BiRetentionTrendPointDto
+                {
+                    MonthLabel = m.ToString("MMM yyyy"),
+                    RetainedCustomers = retained,
+                    ChurnedCustomers = churned,
+                    RetentionRatePercent = rate
+                };
+            }).ToList();
+
+            string[] supportTypes = { "Inquiry", "Complaint", "Feedback" };
+            var supportPoints = supportTypes.Select(t =>
+            {
+                int count = supports.Count(s => s.Type.Equals(t, StringComparison.OrdinalIgnoreCase));
+                int pending = supports.Count(s => s.Type.Equals(t, StringComparison.OrdinalIgnoreCase) && s.Status != "Resolved");
+                return new ChartPointDto
+                {
+                    Label = t,
+                    Value = count,
+                    SecondaryCount = pending,
+                    DetailSummary = $"{t}: {count} total ({pending} pending)"
+                };
+            }).ToList();
+
+            var supportRecords = supports
+                .OrderByDescending(s => s.CreatedAt)
+                .Select(s => new BiSupportRecordDto
+                {
+                    CustomerSupportId = s.CustomerSupportId,
+                    CustomerName = s.CustomerName,
+                    Type = s.Type,
+                    Message = s.Message,
+                    Status = s.Status,
+                    CreatedAt = s.CreatedAt
+                }).ToList();
+
+            int complaintCount = supports.Count(s => s.Type.Equals("Complaint", StringComparison.OrdinalIgnoreCase));
+            string topProdName = productGroups.FirstOrDefault()?.ProductName ?? "Top Coffee Items";
+            int topProdQty = productGroups.FirstOrDefault()?.TotalQuantity ?? 0;
+
+            var actions = new List<BiRecommendedActionDto>
+            {
+                new()
+                {
+                    ActionKey = "REENGAGE_INACTIVE",
+                    Title = "Action 1: Re-engage Inactive Customers",
+                    BiFinding = $"{inactiveCustomerList.Count} customer(s) have not made a purchase within the {inactiveThreshold}-day inactivity period.",
+                    RecommendedAction = "Create a targeted comeback promotion for inactive customers.",
+                    Reason = "Encouraging lapsed customers to return directly improves customer retention rate.",
+                    Status = actionRecords.TryGetValue("REENGAGE_INACTIVE", out var s1) ? s1 : "Pending",
+                    DrilldownType = "InactiveCustomers"
+                },
+                new()
+                {
+                    ActionKey = "REWARD_LOYAL",
+                    Title = "Action 2: Reward Loyal Customers",
+                    BiFinding = $"{repeatCustomerList.Count} repeat customer(s) consistently made multiple purchases in this period.",
+                    RecommendedAction = "Offer bonus loyalty rewards or exclusive High-Value/Regular member perks.",
+                    Reason = "Rewarding regular buyers strengthens brand loyalty and increases purchase frequency.",
+                    Status = actionRecords.TryGetValue("REWARD_LOYAL", out var s2) ? s2 : "Pending",
+                    DrilldownType = "RepeatCustomers"
+                },
+                new()
+                {
+                    ActionKey = "IMPROVE_SERVICE",
+                    Title = "Action 3: Improve Customer Service",
+                    BiFinding = $"{complaintCount} customer complaint(s) recorded ({supports.Count(s => s.Status != "Resolved")} unresolved support ticket(s)).",
+                    RecommendedAction = "Review complaint details and resolve pending service bottlenecks.",
+                    Reason = "Addressing recurring service concerns prevents customer churn and boosts satisfaction.",
+                    Status = actionRecords.TryGetValue("IMPROVE_SERVICE", out var s3) ? s3 : "Pending",
+                    DrilldownType = "Complaints"
+                },
+                new()
+                {
+                    ActionKey = "PROMOTE_PREFERRED",
+                    Title = "Action 4: Promote Preferred Products",
+                    BiFinding = $"'{topProdName}' leads demand with {topProdQty} unit(s) sold among top preferred products.",
+                    RecommendedAction = $"Launch a bundle or featured promotion highlighting {topProdName}.",
+                    Reason = "Promotions built around proven customer favorites increase basket size and repeat visits.",
+                    Status = actionRecords.TryGetValue("PROMOTE_PREFERRED", out var s4) ? s4 : "Pending",
+                    DrilldownType = "TopProducts"
+                }
+            };
+
+            return new ComprehensiveBiDashboardDto
+            {
+                TenantCode = _tenantProvider.CurrentTenant,
+                InactivityThresholdDays = inactiveThreshold,
+                FromDate = start,
+                ToDate = end,
+                TotalCustomers = totalCustomers,
+                NewCustomers = newCustomerList.Count,
+                RepeatCustomers = repeatCustomerList.Count,
+                CustomerRetentionRate = retentionRate,
+                InactiveCustomers = inactiveCustomerList.Count,
+                AveragePurchaseFrequency = avgFrequency,
+                AllCustomerDetails = profiles.OrderBy(p => p.CustomerName).ToList(),
+                NewCustomerDetails = newCustomerList,
+                RepeatCustomerDetails = repeatCustomerList,
+                RetainedCustomerDetails = retainedCustomers,
+                InactiveCustomerDetails = inactiveCustomerList,
+                NeverPurchasedDetails = neverPurchasedList,
+                CustomerGrowthOverTime = growthPoints,
+                CustomerSegmentation = segmentationPoints,
+                PurchaseFrequencyDistribution = frequencyPoints,
+                MostPreferredProducts = topProductPoints,
+                RetentionVsLossTrend = retentionTrend,
+                SupportAnalysis = supportPoints,
+                ProductDrilldowns = productGroups,
+                SupportRecords = supportRecords,
+                RecommendedActions = actions
+            };
+        }
+
+        private static List<DateTime> BuildMonthSequence(DateTime start, DateTime end)
+        {
+            var list = new List<DateTime>();
+            var cursor = new DateTime(start.Year, start.Month, 1);
+            var last = new DateTime(end.Year, end.Month, 1);
+            while (cursor <= last)
+            {
+                list.Add(cursor);
+                cursor = cursor.AddMonths(1);
+            }
+            if (list.Count == 0)
+                list.Add(new DateTime(end.Year, end.Month, 1));
+            return list;
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Services\CloudBackupBackgroundService.cs
+================================================================================
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace CRMCoffeeShop.api.Services;
+
+public class CloudBackupBackgroundService : BackgroundService
+{
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IConfiguration _configuration;
+    private readonly ILogger<CloudBackupBackgroundService> _logger;
+
+    public static SyncStatusDto LastAutoBackupStatus { get; set; } = new()
+    {
+        TenantCode = "ALL",
+        IsCloudReachable = false,
+        Message = "Initial automatic cloud backup starting..."
+    };
+
+    public CloudBackupBackgroundService(
+        IServiceScopeFactory scopeFactory,
+        IConfiguration configuration,
+        ILogger<CloudBackupBackgroundService> logger)
+    {
+        _scopeFactory = scopeFactory;
+        _configuration = configuration;
+        _logger = logger;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        // Wait 8 seconds so DatabaseInitializer & LocalDatabaseSeeder finish first
+        await Task.Delay(TimeSpan.FromSeconds(8), stoppingToken);
+
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            var enabled = _configuration.GetValue<bool>("CloudBackup:Enabled", true);
+            var intervalMinutes = Math.Max(1, _configuration.GetValue<int>("CloudBackup:IntervalMinutes", 2));
+
+            if (enabled)
+            {
+                try
+                {
+                    using var scope = _scopeFactory.CreateScope();
+                    var syncService = scope.ServiceProvider.GetRequiredService<ICloudSyncService>();
+
+                    _logger.LogInformation("Running automatic cloud backup to MonsterASP...");
+                    var result = await syncService.RunScheduledBackupAsync();
+                    LastAutoBackupStatus = result;
+                    _logger.LogInformation("Automatic cloud backup result: {Message}", result.Message);
+                }
+                catch (Exception ex)
+                {
+                    LastAutoBackupStatus = new SyncStatusDto
+                    {
+                        TenantCode = "ALL",
+                        IsCloudReachable = false,
+                        Message = $"Auto-backup offline/retrying: {ex.Message}"
+                    };
+                    _logger.LogWarning(ex, "Automatic cloud backup failed; local data remains safe.");
+                }
+            }
+
+            await Task.Delay(TimeSpan.FromMinutes(intervalMinutes), stoppingToken);
+        }
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Services\CloudSyncService.cs
+================================================================================
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.domain.entities;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
+
+namespace CRMCoffeeShop.api.Services;
+
+public interface ICloudSyncService
+{
+    Task<SyncStatusDto> GetSyncStatusAsync(string? tenantOverride = null);
+    Task<SyncStatusDto> SyncTenantToCloudAsync(string? tenantOverride = null);
+    Task<SyncStatusDto> SyncFullSystemToCloudAsync();
+    Task<SyncStatusDto> RunScheduledBackupAsync();
+    Task<List<SyncStatusDto>> SyncAllTenantsToCloudAsync();
+}
+
+public class CloudSyncService : ICloudSyncService
+{
+    private static readonly SemaphoreSlim _syncLock = new(1, 1);
+
+    private readonly ITenantContextProvider _tenantProvider;
+    private readonly MasterCrmDBContext _masterDb;
+    private readonly IConfiguration _configuration;
+
+    public CloudSyncService(
+        ITenantContextProvider tenantProvider,
+        MasterCrmDBContext masterDb,
+        IConfiguration configuration)
+    {
+        _tenantProvider = tenantProvider;
+        _masterDb = masterDb;
+        _configuration = configuration;
+    }
+
+    public async Task<SyncStatusDto> GetSyncStatusAsync(string? tenantOverride = null)
+    {
+        EnsureAdminOrAbove();
+        var targetTenant = ResolveTargetTenant(tenantOverride);
+
+        await using var localDb = _tenantProvider.CreateLocalSqlDbContext(targetTenant);
+
+        var pendingCount =
+            await localDb.Products.CountAsync(x => !x.IsSynced) +
+            await localDb.Customers.CountAsync(x => !x.IsSynced) +
+            await localDb.Purchases.CountAsync(x => !x.IsSynced) +
+            await localDb.Payments.CountAsync(x => !x.IsSynced) +
+            await localDb.CustomerSupports.CountAsync(x => !x.IsSynced) +
+            await localDb.AuditLogs.CountAsync(x => !x.IsSynced);
+
+        var syncedCount =
+            await localDb.Products.CountAsync(x => x.IsSynced) +
+            await localDb.Customers.CountAsync(x => x.IsSynced) +
+            await localDb.Purchases.CountAsync(x => x.IsSynced) +
+            await localDb.Payments.CountAsync(x => x.IsSynced) +
+            await localDb.CustomerSupports.CountAsync(x => x.IsSynced) +
+            await localDb.AuditLogs.CountAsync(x => x.IsSynced);
+
+        var status = new SyncStatusDto
+        {
+            TenantCode = targetTenant,
+            PendingLocalRecords = pendingCount,
+            SyncedRecordsCount = syncedCount
+        };
+
+        try
+        {
+            await using var cloudDb = _tenantProvider.CreateMonsterAspDbContext(targetTenant);
+            status.IsCloudReachable = await cloudDb.Database.CanConnectAsync();
+            status.Message = status.IsCloudReachable
+                ? $"MonsterASP Cloud ({targetTenant}) is online. Local records: {syncedCount + pendingCount} ({pendingCount} pending)."
+                : $"MonsterASP Cloud ({targetTenant}) is unreachable. Check CloudBackupConnections:{targetTenant} in appsettings.json.";
+        }
+        catch (Exception ex)
+        {
+            status.IsCloudReachable = false;
+            status.Message = $"Cloud connection error: {GetDeepMessage(ex)}";
+        }
+
+        return status;
+    }
+
+    public async Task<SyncStatusDto> SyncFullSystemToCloudAsync()
+    {
+        EnsureAdminOrAbove();
+        return await RunScheduledBackupAsync();
+    }
+
+    public async Task<SyncStatusDto> RunScheduledBackupAsync()
+    {
+        await _syncLock.WaitAsync();
+        try
+        {
+            string masterNote = string.Empty;
+            try
+            {
+                await SyncMasterToCloudAsync();
+            }
+            catch (Exception ex)
+            {
+                masterNote = $" (Master skipped: {GetDeepMessage(ex)})";
+            }
+
+            var tenants = await _masterDb.Companies
+                .Where(c => c.IsActive)
+                .Select(c => c.CompanyCode)
+                .ToListAsync();
+
+            if (tenants.Count == 0)
+                tenants = new List<string> { "TenantA", "TenantB", "TenantC" };
+
+            var results = new List<SyncStatusDto>();
+            foreach (var tenant in tenants)
+            {
+                try
+                {
+                    results.Add(await SyncTenantInternalAsync(tenant));
+                }
+                catch (Exception ex)
+                {
+                    results.Add(new SyncStatusDto
+                    {
+                        TenantCode = tenant,
+                        IsCloudReachable = false,
+                        Message = GetDeepMessage(ex)
+                    });
+                }
+            }
+
+            var reachableCount = results.Count(r => r.IsCloudReachable);
+            var totalSynced = results.Sum(r => r.SyncedRecordsCount);
+
+            return new SyncStatusDto
+            {
+                TenantCode = "ALL",
+                IsCloudReachable = reachableCount > 0,
+                PendingLocalRecords = results.Sum(r => r.PendingLocalRecords),
+                SyncedRecordsCount = totalSynced,
+                LastSyncTime = DateTime.UtcNow,
+                Message = reachableCount == results.Count
+                    ? $"Cloud backup active: {reachableCount}/{results.Count} branches backed up ({totalSynced} total records).{masterNote}"
+                    : $"Backed up {reachableCount}/{results.Count} branches. Details: {string.Join(" | ", results.Select(r => $"{r.TenantCode}: {r.Message}"))}{masterNote}"
+            };
+        }
+        finally
+        {
+            _syncLock.Release();
+        }
+    }
+
+    public async Task SyncMasterToCloudAsync()
+    {
+        var cloudMasterConn = _configuration["CloudBackupConnections:MasterConnection"]
+                              ?? _configuration.GetConnectionString("MonsterAsp_Master");
+        if (string.IsNullOrWhiteSpace(cloudMasterConn))
+            return;
+
+        var options = new DbContextOptionsBuilder<MasterCrmDBContext>()
+            .UseSqlServer(cloudMasterConn)
+            .ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning))
+            .Options;
+
+        await using var cloudMasterDb = new MasterCrmDBContext(options);
+        if (!await cloudMasterDb.Database.CanConnectAsync())
+            throw new InvalidOperationException("Cannot connect to CloudBackupConnections:MasterConnection.");
+
+        await cloudMasterDb.Database.EnsureCreatedAsync();
+
+        foreach (var company in await _masterDb.Companies.AsNoTracking().ToListAsync())
+        {
+            var existing = await cloudMasterDb.Companies.FirstOrDefaultAsync(c => c.CompanyCode == company.CompanyCode);
+            if (existing is null)
+            {
+                cloudMasterDb.Companies.Add(new Company
+                {
+                    CompanyCode = company.CompanyCode,
+                    CompanyName = company.CompanyName,
+                    IsActive = company.IsActive
+                });
+            }
+            else
+            {
+                existing.CompanyName = company.CompanyName;
+                existing.IsActive = company.IsActive;
+            }
+        }
+
+        foreach (var user in await _masterDb.AppUsers.AsNoTracking().ToListAsync())
+        {
+            var existing = await cloudMasterDb.AppUsers.FirstOrDefaultAsync(u => u.Username == user.Username);
+            if (existing is null)
+            {
+                cloudMasterDb.AppUsers.Add(new AppUser
+                {
+                    Username = user.Username,
+                    PasswordHash = user.PasswordHash,
+                    FullName = user.FullName,
+                    Role = user.Role,
+                    TenantCode = user.TenantCode,
+                    IsActive = user.IsActive
+                });
+            }
+            else
+            {
+                existing.PasswordHash = user.PasswordHash;
+                existing.FullName = user.FullName;
+                existing.Role = user.Role;
+                existing.TenantCode = user.TenantCode;
+                existing.IsActive = user.IsActive;
+            }
+        }
+
+        foreach (var setting in await _masterDb.SystemSettings.AsNoTracking().ToListAsync())
+        {
+            var existing = await cloudMasterDb.SystemSettings.FirstOrDefaultAsync(s => s.SettingKey == setting.SettingKey);
+            if (existing is null)
+            {
+                cloudMasterDb.SystemSettings.Add(new SystemSetting
+                {
+                    SettingKey = setting.SettingKey,
+                    SettingValue = setting.SettingValue,
+                    Description = setting.Description,
+                    UpdatedAt = DateTime.UtcNow
+                });
+            }
+            else
+            {
+                existing.SettingValue = setting.SettingValue;
+                existing.Description = setting.Description;
+                existing.UpdatedAt = DateTime.UtcNow;
+            }
+        }
+
+        await cloudMasterDb.SaveChangesAsync();
+    }
+
+    public async Task<SyncStatusDto> SyncTenantToCloudAsync(string? tenantOverride = null)
+    {
+        EnsureAdminOrAbove();
+        var targetTenant = ResolveTargetTenant(tenantOverride);
+
+        await _syncLock.WaitAsync();
+        try
+        {
+            return await SyncTenantInternalAsync(targetTenant);
+        }
+        finally
+        {
+            _syncLock.Release();
+        }
+    }
+
+    public async Task<List<SyncStatusDto>> SyncAllTenantsToCloudAsync()
+    {
+        if (_tenantProvider.CurrentRole != "Super Admin")
+            throw new UnauthorizedAccessException("Access denied: Super Admin role required.");
+
+        await _syncLock.WaitAsync();
+        try
+        {
+            var tenants = await _masterDb.Companies
+                .Where(c => c.IsActive)
+                .Select(c => c.CompanyCode)
+                .ToListAsync();
+
+            if (tenants.Count == 0)
+                tenants = new List<string> { "TenantA", "TenantB", "TenantC" };
+
+            var results = new List<SyncStatusDto>();
+            foreach (var tenant in tenants)
+            {
+                try
+                {
+                    results.Add(await SyncTenantInternalAsync(tenant));
+                }
+                catch (Exception ex)
+                {
+                    results.Add(new SyncStatusDto
+                    {
+                        TenantCode = tenant,
+                        IsCloudReachable = false,
+                        Message = $"Sync failed for {tenant}: {GetDeepMessage(ex)}"
+                    });
+                }
+            }
+
+            return results;
+        }
+        finally
+        {
+            _syncLock.Release();
+        }
+    }
+
+    private async Task<SyncStatusDto> SyncTenantInternalAsync(string targetTenant)
+    {
+        await using var localDb = _tenantProvider.CreateLocalSqlDbContext(targetTenant);
+        await using var cloudDb = _tenantProvider.CreateMonsterAspDbContext(targetTenant);
+
+        if (!await cloudDb.Database.CanConnectAsync())
+        {
+            return new SyncStatusDto
+            {
+                TenantCode = targetTenant,
+                IsCloudReachable = false,
+                Message = $"Cannot connect to CloudBackupConnections:{targetTenant}."
+            };
+        }
+
+        await cloudDb.Database.EnsureCreatedAsync();
+        await BackfillMissingSyncIdsAsync(localDb);
+
+        var productIdMap = await SyncProductsAsync(localDb, cloudDb);
+        var customerIdMap = await SyncCustomersAsync(localDb, cloudDb);
+        await SyncFunctionRoomsAsync(localDb, cloudDb);
+
+        var purchaseIdMap = await SyncPurchasesAsync(localDb, cloudDb, customerIdMap, productIdMap);
+
+        await SyncPaymentsAsync(localDb, cloudDb, purchaseIdMap, customerIdMap);
+        await SyncSupportTicketsAsync(localDb, cloudDb);
+        await SyncAuditLogsAsync(localDb, cloudDb);
+
+        await MarkAllLocalSyncedAsync(localDb);
+
+        var syncedCount =
+            await localDb.Products.CountAsync(x => x.IsSynced) +
+            await localDb.Customers.CountAsync(x => x.IsSynced) +
+            await localDb.Purchases.CountAsync(x => x.IsSynced) +
+            await localDb.Payments.CountAsync(x => x.IsSynced) +
+            await localDb.CustomerSupports.CountAsync(x => x.IsSynced) +
+            await localDb.AuditLogs.CountAsync(x => x.IsSynced);
+
+        return new SyncStatusDto
+        {
+            TenantCode = targetTenant,
+            IsCloudReachable = true,
+            PendingLocalRecords = 0,
+            SyncedRecordsCount = syncedCount,
+            LastSyncTime = DateTime.UtcNow,
+            Message = $"Cloud sync completed successfully for {targetTenant} ({syncedCount} records)."
+        };
+    }
+
+    private static string GetDeepMessage(Exception ex)
+    {
+        var current = ex;
+        while (current.InnerException != null)
+            current = current.InnerException;
+        return current.Message;
+    }
+
+    private void EnsureAdminOrAbove()
+    {
+        if (_tenantProvider.CurrentRole is not ("Admin" or "Super Admin"))
+            throw new UnauthorizedAccessException("Access denied: Admin or Super Admin role required.");
+    }
+
+    private string ResolveTargetTenant(string? tenantOverride)
+    {
+        var raw = (_tenantProvider.CurrentRole == "Super Admin" && !string.IsNullOrWhiteSpace(tenantOverride))
+            ? tenantOverride
+            : _tenantProvider.CurrentTenant;
+
+        if (string.IsNullOrWhiteSpace(raw) || raw.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+            return "TenantA";
+
+        return TenantContextProvider.NormalizeTenant(raw);
+    }
+
+    private static async Task BackfillMissingSyncIdsAsync(TenantCrmDbContext localDb)
+    {
+        bool changed = false;
+
+        foreach (var p in await localDb.Products.Where(x => x.SyncId == Guid.Empty).ToListAsync())
+        { p.SyncId = Guid.NewGuid(); changed = true; }
+
+        foreach (var c in await localDb.Customers.Where(x => x.SyncId == Guid.Empty).ToListAsync())
+        { c.SyncId = Guid.NewGuid(); changed = true; }
+
+        foreach (var pur in await localDb.Purchases.Where(x => x.SyncId == Guid.Empty).ToListAsync())
+        { pur.SyncId = Guid.NewGuid(); changed = true; }
+
+        foreach (var pay in await localDb.Payments.Where(x => x.SyncId == Guid.Empty).ToListAsync())
+        { pay.SyncId = Guid.NewGuid(); changed = true; }
+
+        foreach (var sup in await localDb.CustomerSupports.Where(x => x.SyncId == Guid.Empty).ToListAsync())
+        { sup.SyncId = Guid.NewGuid(); changed = true; }
+
+        foreach (var aud in await localDb.AuditLogs.Where(x => x.SyncId == Guid.Empty).ToListAsync())
+        { aud.SyncId = Guid.NewGuid(); changed = true; }
+
+        if (changed)
+            await localDb.SaveChangesAsync();
+    }
+
+    private static async Task<Dictionary<int, int>> SyncProductsAsync(TenantCrmDbContext localDb, TenantCrmDbContext cloudDb)
+    {
+        var localProducts = await localDb.Products.AsNoTracking().ToListAsync();
+        var cloudList = await cloudDb.Products.ToListAsync();
+
+        var bySyncId = cloudList.ToDictionary(x => x.SyncId);
+        var byCode = cloudList
+            .Where(x => !string.IsNullOrWhiteSpace(x.ProductCode))
+            .GroupBy(x => x.ProductCode, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in localProducts)
+        {
+            Product? existing = null;
+            if (bySyncId.TryGetValue(item.SyncId, out var foundById))
+                existing = foundById;
+            else if (!string.IsNullOrWhiteSpace(item.ProductCode) && byCode.TryGetValue(item.ProductCode, out var foundByCode))
+                existing = foundByCode;
+
+            if (existing is not null)
+            {
+                existing.SyncId = item.SyncId;
+                existing.ProductCode = item.ProductCode;
+                existing.ProductName = item.ProductName;
+                existing.Category = item.Category;
+                existing.UnitPrice = item.UnitPrice;
+                existing.IsActive = item.IsActive;
+                existing.IsArchived = item.IsArchived;
+                existing.ArchiveReason = item.ArchiveReason;
+                existing.UpdatedAt = DateTime.UtcNow;
+                existing.IsSynced = true;
+            }
+            else
+            {
+                var added = new Product
+                {
+                    SyncId = item.SyncId,
+                    ProductCode = item.ProductCode,
+                    ProductName = item.ProductName,
+                    Category = item.Category,
+                    UnitPrice = item.UnitPrice,
+                    IsActive = item.IsActive,
+                    IsArchived = item.IsArchived,
+                    ArchiveReason = item.ArchiveReason,
+                    UpdatedAt = DateTime.UtcNow,
+                    IsSynced = true
+                };
+                cloudDb.Products.Add(added);
+                bySyncId[added.SyncId] = added;
+                if (!string.IsNullOrWhiteSpace(added.ProductCode))
+                    byCode[added.ProductCode] = added;
+            }
+        }
+
+        await cloudDb.SaveChangesAsync();
+
+        var cloudLookup = await cloudDb.Products.AsNoTracking().ToDictionaryAsync(x => x.SyncId, x => x.ProductId);
+        return localProducts
+            .Where(l => cloudLookup.ContainsKey(l.SyncId))
+            .ToDictionary(l => l.ProductId, l => cloudLookup[l.SyncId]);
+    }
+
+    private static async Task<Dictionary<int, int>> SyncCustomersAsync(TenantCrmDbContext localDb, TenantCrmDbContext cloudDb)
+    {
+        var localCustomers = await localDb.Customers.AsNoTracking().ToListAsync();
+        var cloudCustomers = await cloudDb.Customers.ToDictionaryAsync(x => x.SyncId);
+
+        foreach (var item in localCustomers)
+        {
+            if (cloudCustomers.TryGetValue(item.SyncId, out var existing))
+            {
+                existing.FirstName = item.FirstName;
+                existing.MiddleName = item.MiddleName;
+                existing.LastName = item.LastName;
+                existing.EmailAddress = item.EmailAddress;
+                existing.LoyaltyPoints = item.LoyaltyPoints;
+                existing.IsArchived = item.IsArchived;
+                existing.ArchiveReason = item.ArchiveReason;
+                existing.UpdatedAt = DateTime.UtcNow;
+                existing.IsSynced = true;
+            }
+            else
+            {
+                cloudDb.Customers.Add(new Customer
+                {
+                    SyncId = item.SyncId,
+                    FirstName = item.FirstName,
+                    MiddleName = item.MiddleName,
+                    LastName = item.LastName,
+                    EmailAddress = item.EmailAddress,
+                    LoyaltyPoints = item.LoyaltyPoints,
+                    IsArchived = item.IsArchived,
+                    ArchiveReason = item.ArchiveReason,
+                    CreatedAt = item.CreatedAt,
+                    UpdatedAt = DateTime.UtcNow,
+                    IsSynced = true
+                });
+            }
+        }
+
+        await cloudDb.SaveChangesAsync();
+
+        var cloudLookup = await cloudDb.Customers.AsNoTracking().ToDictionaryAsync(x => x.SyncId, x => x.CustomerId);
+        return localCustomers
+            .Where(l => cloudLookup.ContainsKey(l.SyncId))
+            .ToDictionary(l => l.CustomerId, l => cloudLookup[l.SyncId]);
+    }
+
+    private static async Task SyncFunctionRoomsAsync(TenantCrmDbContext localDb, TenantCrmDbContext cloudDb)
+    {
+        var localRooms = await localDb.FunctionRooms.AsNoTracking().ToListAsync();
+        var cloudRooms = await cloudDb.FunctionRooms.ToDictionaryAsync(x => x.RoomName);
+
+        foreach (var room in localRooms)
+        {
+            if (cloudRooms.TryGetValue(room.RoomName, out var existing))
+            {
+                existing.Capacity = room.Capacity;
+                existing.Status = room.Status;
+            }
+            else
+            {
+                cloudDb.FunctionRooms.Add(new FunctionRoom
+                {
+                    RoomName = room.RoomName,
+                    Capacity = room.Capacity,
+                    Status = room.Status
+                });
+            }
+        }
+
+        await cloudDb.SaveChangesAsync();
+    }
+
+    private static async Task<Dictionary<int, int>> SyncPurchasesAsync(
+        TenantCrmDbContext localDb,
+        TenantCrmDbContext cloudDb,
+        Dictionary<int, int> customerIdMap,
+        Dictionary<int, int> productIdMap)
+    {
+        var localPurchases = await localDb.Purchases
+            .AsNoTracking()
+            .Include(p => p.PurchaseItems)
+            .ToListAsync();
+
+        var cloudPurchases = await cloudDb.Purchases
+            .Include(p => p.PurchaseItems)
+            .ToDictionaryAsync(x => x.SyncId);
+
+        foreach (var item in localPurchases)
+        {
+            if (!customerIdMap.TryGetValue(item.CustomerId, out var mappedCustomerId))
+                continue;
+
+            if (cloudPurchases.TryGetValue(item.SyncId, out var existing))
+            {
+                existing.CustomerId = mappedCustomerId;
+                existing.TotalAmount = item.TotalAmount;
+                existing.PaymentMethod = item.PaymentMethod;
+                existing.PurchaseDate = item.PurchaseDate;
+                existing.IsArchived = item.IsArchived;
+                existing.ArchiveReason = item.ArchiveReason;
+                existing.UpdatedAt = DateTime.UtcNow;
+                existing.IsSynced = true;
+            }
+            else
+            {
+                var newPurchase = new Purchase
+                {
+                    SyncId = item.SyncId,
+                    CustomerId = mappedCustomerId,
+                    TotalAmount = item.TotalAmount,
+                    PaymentMethod = item.PaymentMethod,
+                    PurchaseDate = item.PurchaseDate,
+                    IsArchived = item.IsArchived,
+                    ArchiveReason = item.ArchiveReason,
+                    UpdatedAt = DateTime.UtcNow,
+                    IsSynced = true
+                };
+
+                foreach (var line in item.PurchaseItems)
+                {
+                    if (productIdMap.TryGetValue(line.ProductId, out var mappedProductId))
+                    {
+                        newPurchase.PurchaseItems.Add(new PurchaseItem
+                        {
+                            ProductId = mappedProductId,
+                            Quantity = line.Quantity,
+                            UnitPrice = line.UnitPrice
+                        });
+                    }
+                }
+
+                cloudDb.Purchases.Add(newPurchase);
+            }
+        }
+
+        await cloudDb.SaveChangesAsync();
+
+        var cloudLookup = await cloudDb.Purchases.AsNoTracking().ToDictionaryAsync(x => x.SyncId, x => x.PurchaseId);
+        return localPurchases
+            .Where(l => cloudLookup.ContainsKey(l.SyncId))
+            .ToDictionary(l => l.PurchaseId, l => cloudLookup[l.SyncId]);
+    }
+
+    private static async Task SyncPaymentsAsync(
+        TenantCrmDbContext localDb,
+        TenantCrmDbContext cloudDb,
+        Dictionary<int, int> purchaseIdMap,
+        Dictionary<int, int> customerIdMap)
+    {
+        var localPayments = await localDb.Payments.AsNoTracking().ToListAsync();
+        var cloudList = await cloudDb.Payments.ToListAsync();
+
+        var bySyncId = cloudList.ToDictionary(x => x.SyncId);
+        var byTxnId = cloudList
+            .Where(x => !string.IsNullOrWhiteSpace(x.TransactionId))
+            .GroupBy(x => x.TransactionId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in localPayments)
+        {
+            if (!purchaseIdMap.TryGetValue(item.PurchaseId, out var mappedPurchaseId))
+                continue;
+
+            int mappedCustomerId = customerIdMap.TryGetValue(item.CustomerId, out var cid)
+                ? cid
+                : item.CustomerId;
+
+            var txnId = string.IsNullOrWhiteSpace(item.TransactionId)
+                ? $"TXN-{item.SyncId:N}"[..20]
+                : item.TransactionId;
+
+            Payment? existing = null;
+            if (bySyncId.TryGetValue(item.SyncId, out var foundById))
+                existing = foundById;
+            else if (byTxnId.TryGetValue(txnId, out var foundByTxn))
+                existing = foundByTxn;
+
+            if (existing is not null)
+            {
+                existing.SyncId = item.SyncId;
+                existing.TransactionId = txnId;
+                existing.PurchaseId = mappedPurchaseId;
+                existing.CustomerId = mappedCustomerId;
+                existing.AmountPaid = item.AmountPaid;
+                existing.PaymentMethod = item.PaymentMethod;
+                existing.Status = item.Status;
+                existing.PaymentDate = item.PaymentDate;
+                existing.Notes = item.Notes;
+                existing.LastModifiedBy = item.LastModifiedBy;
+                existing.LastModifiedAt = item.LastModifiedAt;
+                existing.LastActionReason = item.LastActionReason;
+                existing.UpdatedAt = DateTime.UtcNow;
+                existing.IsSynced = true;
+            }
+            else
+            {
+                var added = new Payment
+                {
+                    SyncId = item.SyncId,
+                    TransactionId = txnId,
+                    PurchaseId = mappedPurchaseId,
+                    CustomerId = mappedCustomerId,
+                    AmountPaid = item.AmountPaid,
+                    PaymentMethod = item.PaymentMethod,
+                    Status = item.Status,
+                    PaymentDate = item.PaymentDate,
+                    Notes = item.Notes,
+                    RecordedBy = item.RecordedBy,
+                    LastModifiedBy = item.LastModifiedBy,
+                    LastModifiedAt = item.LastModifiedAt,
+                    LastActionReason = item.LastActionReason,
+                    UpdatedAt = DateTime.UtcNow,
+                    IsSynced = true
+                };
+                cloudDb.Payments.Add(added);
+                bySyncId[added.SyncId] = added;
+                byTxnId[txnId] = added;
+            }
+        }
+
+        await cloudDb.SaveChangesAsync();
+    }
+
+    private static async Task SyncSupportTicketsAsync(TenantCrmDbContext localDb, TenantCrmDbContext cloudDb)
+    {
+        var localTickets = await localDb.CustomerSupports.AsNoTracking().ToListAsync();
+        var cloudTickets = await cloudDb.CustomerSupports.ToDictionaryAsync(x => x.SyncId);
+
+        foreach (var item in localTickets)
+        {
+            if (cloudTickets.TryGetValue(item.SyncId, out var existing))
+            {
+                existing.CustomerName = item.CustomerName;
+                existing.Type = item.Type;
+                existing.Message = item.Message;
+                existing.Status = item.Status;
+                existing.IsArchived = item.IsArchived;
+                existing.ArchiveReason = item.ArchiveReason;
+                existing.UpdatedAt = DateTime.UtcNow;
+                existing.IsSynced = true;
+            }
+            else
+            {
+                cloudDb.CustomerSupports.Add(new CustomerSupport
+                {
+                    SyncId = item.SyncId,
+                    CustomerName = item.CustomerName,
+                    Type = item.Type,
+                    Message = item.Message,
+                    Status = item.Status,
+                    CreatedAt = item.CreatedAt,
+                    IsArchived = item.IsArchived,
+                    ArchiveReason = item.ArchiveReason,
+                    UpdatedAt = DateTime.UtcNow,
+                    IsSynced = true
+                });
+            }
+        }
+
+        await cloudDb.SaveChangesAsync();
+    }
+
+    private static async Task SyncAuditLogsAsync(TenantCrmDbContext localDb, TenantCrmDbContext cloudDb)
+    {
+        var unsyncedLogs = await localDb.AuditLogs
+            .AsNoTracking()
+            .ToListAsync();
+
+        var existingCloudIds = await cloudDb.AuditLogs
+            .Select(x => x.SyncId)
+            .ToHashSetAsync();
+
+        foreach (var log in unsyncedLogs)
+        {
+            if (existingCloudIds.Contains(log.SyncId))
+                continue;
+
+            cloudDb.AuditLogs.Add(new AuditLog
+            {
+                SyncId = log.SyncId,
+                TenantCode = log.TenantCode,
+                EntityType = log.EntityType,
+                EntityId = log.EntityId,
+                EntityName = log.EntityName,
+                Action = log.Action,
+                Reason = log.Reason,
+                PreviousValues = log.PreviousValues,
+                UpdatedValues = log.UpdatedValues,
+                PerformedBy = log.PerformedBy,
+                ActorRole = log.ActorRole,
+                PerformedAt = log.PerformedAt,
+                UpdatedAt = DateTime.UtcNow,
+                IsSynced = true
+            });
+        }
+
+        await cloudDb.SaveChangesAsync();
+    }
+
+    private static async Task MarkAllLocalSyncedAsync(TenantCrmDbContext localDb)
+    {
+        var now = DateTime.UtcNow;
+
+        await localDb.Products.Where(x => !x.IsSynced)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsSynced, true).SetProperty(p => p.UpdatedAt, now));
+
+        await localDb.Customers.Where(x => !x.IsSynced)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsSynced, true).SetProperty(p => p.UpdatedAt, now));
+
+        await localDb.Purchases.Where(x => !x.IsSynced)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsSynced, true).SetProperty(p => p.UpdatedAt, now));
+
+        await localDb.Payments.Where(x => !x.IsSynced)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsSynced, true).SetProperty(p => p.UpdatedAt, now));
+
+        await localDb.CustomerSupports.Where(x => !x.IsSynced)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsSynced, true).SetProperty(p => p.UpdatedAt, now));
+
+        await localDb.AuditLogs.Where(x => !x.IsSynced)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsSynced, true).SetProperty(p => p.UpdatedAt, now));
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Services\CustomerService.cs
+================================================================================
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.domain.entities;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.EntityFrameworkCore;
+
+namespace CRMCoffeeShop.api.Services;
+
+public interface ICustomerService
+{
+    Task<List<Customer>> GetAllAsync(bool archived = false);
+    Task<Customer> CreateAsync(CustomerRequest request);
+    Task<Customer?> UpdateAsync(int id, CustomerRequest request);
+    Task<bool> ArchiveAsync(int id, string reason);
+    Task<bool> RestoreAsync(int id, string reason);
+    Task<bool> DeleteCustomerAsync(int id);
+}
+
+public class CustomerService(ITenantContextProvider tenantProvider) : ICustomerService
+{
+    public async Task<List<Customer>> GetAllAsync(bool archived = false)
+    {
+        using var db = tenantProvider.CreateActiveDbContext();
+        return await db.Customers
+            .AsNoTracking()
+            .Where(c => c.IsArchived == archived)
+            .OrderByDescending(c => c.CustomerId)
+            .ToListAsync();
+    }
+
+    public async Task<Customer> CreateAsync(CustomerRequest request)
+    {
+        if (tenantProvider.CurrentRole is not ("Staff" or "Manager" or "Admin" or "Super Admin"))
+            throw new UnauthorizedAccessException("Unauthorized role for creating customers.");
+
+        using var db = tenantProvider.CreateActiveDbContext();
+        var email = request.EmailAddress.Trim();
+        if (await db.Customers.AnyAsync(c => c.EmailAddress == email && !c.IsArchived))
+            throw new InvalidOperationException($"A customer with email '{email}' already exists in {tenantProvider.CurrentTenant}.");
+
+        var customer = new Customer
+        {
+            FirstName = request.FirstName.Trim(),
+            MiddleName = request.MiddleName?.Trim() ?? string.Empty,
+            LastName = request.LastName.Trim(),
+            EmailAddress = email,
+            LoyaltyPoints = 0,
+            IsArchived = false,
+            UpdatedAt = DateTime.UtcNow
+        };
+        db.Customers.Add(customer);
+        await db.SaveChangesAsync();
+
+        db.AuditLogs.Add(new AuditLog
+        {
+            TenantCode = tenantProvider.CurrentTenant,
+            EntityType = "Customer",
+            EntityId = customer.CustomerId,
+            EntityName = customer.FullName,
+            Action = "Created",
+            Reason = "New customer registered",
+            PreviousValues = null,
+            UpdatedValues = $"Name={customer.FullName}; Email={customer.EmailAddress}; Points={customer.LoyaltyPoints}",
+            PerformedBy = tenantProvider.CurrentActor,
+            ActorRole = tenantProvider.CurrentRole,
+            PerformedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+        return customer;
+    }
+
+    public async Task<Customer?> UpdateAsync(int id, CustomerRequest request)
+    {
+        if (tenantProvider.CurrentRole is not ("Staff" or "Manager" or "Admin" or "Super Admin"))
+            throw new UnauthorizedAccessException("Only authorized Staff, Managers, or Admins can update customer information.");
+
+        using var db = tenantProvider.CreateActiveDbContext();
+        var customer = await db.Customers.FirstOrDefaultAsync(c => c.CustomerId == id && !c.IsArchived);
+        if (customer is null) return null;
+
+        var email = request.EmailAddress.Trim();
+        if (await db.Customers.AnyAsync(c => c.CustomerId != id && c.EmailAddress == email && !c.IsArchived))
+            throw new InvalidOperationException($"Another active customer already uses email '{email}'.");
+
+        string beforeSnapshot = $"Name={customer.FullName}; Email={customer.EmailAddress}; Points={customer.LoyaltyPoints}";
+
+        customer.FirstName = request.FirstName.Trim();
+        customer.MiddleName = request.MiddleName?.Trim() ?? string.Empty;
+        customer.LastName = request.LastName.Trim();
+        customer.EmailAddress = email;
+        customer.UpdatedAt = DateTime.UtcNow;
+        customer.IsSynced = false;
+
+        string afterSnapshot = $"Name={customer.FullName}; Email={customer.EmailAddress}; Points={customer.LoyaltyPoints}";
+
+        db.AuditLogs.Add(new AuditLog
+        {
+            TenantCode = tenantProvider.CurrentTenant,
+            EntityType = "Customer",
+            EntityId = customer.CustomerId,
+            EntityName = customer.FullName,
+            Action = "Updated",
+            Reason = "Customer details updated",
+            PreviousValues = beforeSnapshot,
+            UpdatedValues = afterSnapshot,
+            PerformedBy = tenantProvider.CurrentActor,
+            ActorRole = tenantProvider.CurrentRole,
+            PerformedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+        return customer;
+    }
+
+    public async Task<bool> ArchiveAsync(int id, string reason)
+    {
+        if (tenantProvider.CurrentRole is not ("Staff" or "Manager" or "Admin" or "Super Admin"))
+            throw new UnauthorizedAccessException("Unauthorized role for archiving customer records.");
+
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new ArgumentException("An audit reason is required to archive a customer.");
+
+        using var db = tenantProvider.CreateActiveDbContext();
+        var customer = await db.Customers.FirstOrDefaultAsync(c => c.CustomerId == id && !c.IsArchived);
+        if (customer is null) return false;
+
+        customer.IsArchived = true;
+        customer.ArchivedAt = DateTime.UtcNow;
+        customer.ArchiveReason = reason.Trim();
+        customer.UpdatedAt = DateTime.UtcNow;
+        customer.IsSynced = false;
+
+        db.AuditLogs.Add(new AuditLog
+        {
+            TenantCode = tenantProvider.CurrentTenant,
+            EntityType = "Customer",
+            EntityId = customer.CustomerId,
+            EntityName = customer.FullName,
+            Action = "Archived",
+            Reason = reason.Trim(),
+            PreviousValues = "IsArchived=False",
+            UpdatedValues = "IsArchived=True",
+            PerformedBy = tenantProvider.CurrentActor,
+            ActorRole = tenantProvider.CurrentRole,
+            PerformedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+        return true;
+    }
+
+    public async Task<bool> RestoreAsync(int id, string reason)
+    {
+        if (tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
+            throw new UnauthorizedAccessException("Only authorized Managers or Admins can restore archived customers.");
+
+        using var db = tenantProvider.CreateActiveDbContext();
+        var customer = await db.Customers.FirstOrDefaultAsync(c => c.CustomerId == id && c.IsArchived);
+        if (customer is null) return false;
+
+        customer.IsArchived = false;
+        customer.ArchivedAt = null;
+        customer.ArchiveReason = null;
+        customer.UpdatedAt = DateTime.UtcNow;
+        customer.IsSynced = false;
+
+        db.AuditLogs.Add(new AuditLog
+        {
+            TenantCode = tenantProvider.CurrentTenant,
+            EntityType = "Customer",
+            EntityId = customer.CustomerId,
+            EntityName = customer.FullName,
+            Action = "Restored",
+            Reason = string.IsNullOrWhiteSpace(reason) ? "Restored by Manager" : reason.Trim(),
+            PreviousValues = "IsArchived=True",
+            UpdatedValues = "IsArchived=False",
+            PerformedBy = tenantProvider.CurrentActor,
+            ActorRole = tenantProvider.CurrentRole,
+            PerformedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+        return true;
+    }
+
+    public async Task<bool> DeleteCustomerAsync(int id)
+    {
+        if (tenantProvider.CurrentRole is not ("Staff" or "Manager" or "Admin" or "Super Admin"))
+            throw new UnauthorizedAccessException("Only authorized Staff, Managers, or Admins can delete customer records.");
+
+        using var db = tenantProvider.CreateActiveDbContext();
+        var customer = await db.Customers
+            .Include(c => c.Purchases)
+            .FirstOrDefaultAsync(c => c.CustomerId == id);
+        if (customer is null) return false;
+
+        if (customer.Purchases.Any())
+            throw new InvalidOperationException(
+                $"Cannot delete '{customer.FullName}' because they have {customer.Purchases.Count} linked purchase transaction(s). Archive the customer instead to preserve financial history.");
+
+        string snapshot = $"Name={customer.FullName}; Email={customer.EmailAddress}; Points={customer.LoyaltyPoints}";
+
+        db.Customers.Remove(customer);
+        db.AuditLogs.Add(new AuditLog
+        {
+            TenantCode = tenantProvider.CurrentTenant,
+            EntityType = "Customer",
+            EntityId = id,
+            EntityName = customer.FullName,
+            Action = "Deleted",
+            Reason = "Deleted customer record with zero purchase dependencies",
+            PreviousValues = snapshot,
+            UpdatedValues = "[DELETED]",
+            PerformedBy = tenantProvider.CurrentActor,
+            ActorRole = tenantProvider.CurrentRole,
+            PerformedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+        return true;
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Services\PaymentService.cs
+================================================================================
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.domain.entities;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.EntityFrameworkCore;
+
+namespace CRMCoffeeShop.api.Services
+{
+    public interface IPaymentService
+    {
+        Task<List<PaymentDto>> GetAllAsync(string? search = null, string? paymentMethod = null, DateTime? fromDate = null, DateTime? toDate = null);
+        Task<PaymentDto?> GetByIdAsync(int id);
+        Task<CustomerPaymentHistoryDto?> GetCustomerHistoryAsync(int customerId);
+        Task<PaymentDto?> CorrectPaymentAsync(int id, PaymentCorrectionRequest request);
+        Task<PaymentDto?> VoidPaymentAsync(int id, PaymentVoidRequest request);
+    }
+
+    public class PaymentService(ITenantContextProvider tenantProvider) : IPaymentService
+    {
+        private static IQueryable<Payment> BaseQuery(TenantCrmDbContext db) =>
+            db.Payments
+              .Include(p => p.Customer)
+              .Include(p => p.Purchase)
+              .ThenInclude(pur => pur!.PurchaseItems);
+
+        public async Task<List<PaymentDto>> GetAllAsync(string? search = null, string? paymentMethod = null, DateTime? fromDate = null, DateTime? toDate = null)
+        {
+            using var db = tenantProvider.CreateActiveDbContext();
+            var query = BaseQuery(db).AsNoTracking();
+
+            if (!string.IsNullOrWhiteSpace(paymentMethod) &&
+                !paymentMethod.Equals("All", StringComparison.OrdinalIgnoreCase))
+            {
+                var method = paymentMethod.Trim();
+                query = query.Where(p => p.PaymentMethod == method);
+            }
+
+            if (fromDate.HasValue)
+            {
+                var start = fromDate.Value.Date;
+                query = query.Where(p => p.PaymentDate >= start);
+            }
+
+            if (toDate.HasValue)
+            {
+                var endExclusive = toDate.Value.Date.AddDays(1);
+                query = query.Where(p => p.PaymentDate < endExclusive);
+            }
+
+            var list = await query
+                .OrderByDescending(p => p.PaymentDate)
+                .ThenByDescending(p => p.PaymentId)
+                .ToListAsync();
+
+            var dtos = list.Select(ToDto).ToList();
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim();
+                dtos = dtos.Where(p =>
+                    p.TransactionId.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    p.CustomerName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    $"#{p.PurchaseId}".Contains(term, StringComparison.OrdinalIgnoreCase)
+                ).ToList();
+            }
+
+            return dtos;
+        }
+
+        public async Task<PaymentDto?> GetByIdAsync(int id)
+        {
+            using var db = tenantProvider.CreateActiveDbContext();
+            var payment = await BaseQuery(db).AsNoTracking().FirstOrDefaultAsync(p => p.PaymentId == id);
+            return payment is null ? null : ToDto(payment);
+        }
+
+        public async Task<CustomerPaymentHistoryDto?> GetCustomerHistoryAsync(int customerId)
+        {
+            using var db = tenantProvider.CreateActiveDbContext();
+            var customer = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.CustomerId == customerId);
+            if (customer is null) return null;
+
+            var payments = await BaseQuery(db)
+                .AsNoTracking()
+                .Where(p => p.CustomerId == customerId)
+                .OrderByDescending(p => p.PaymentDate)
+                .ThenByDescending(p => p.PaymentId)
+                .ToListAsync();
+
+            var paymentDtos = payments.Select(ToDto).ToList();
+            var validPayments = paymentDtos.Where(p => !p.Status.Equals("Voided", StringComparison.OrdinalIgnoreCase)).ToList();
+
+            return new CustomerPaymentHistoryDto
+            {
+                CustomerId = customer.CustomerId,
+                CustomerName = customer.FullName,
+                EmailAddress = customer.EmailAddress,
+                TotalAmountPaid = validPayments.Sum(p => p.AmountPaid),
+                CompletedPaymentCount = validPayments.Count,
+                Payments = paymentDtos
+            };
+        }
+
+        public async Task<PaymentDto?> CorrectPaymentAsync(int id, PaymentCorrectionRequest request)
+        {
+            if (tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
+                throw new UnauthorizedAccessException("Only authorized Managers or Admins can correct payment records.");
+
+            if (string.IsNullOrWhiteSpace(request.Reason))
+                throw new ArgumentException("A reason is required when correcting a payment.");
+
+            using var db = tenantProvider.CreateActiveDbContext();
+            var payment = await BaseQuery(db).FirstOrDefaultAsync(p => p.PaymentId == id);
+            if (payment is null) return null;
+
+            if (payment.Status.Equals("Voided", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Cannot correct a voided payment record.");
+
+            string before = $"Method={payment.PaymentMethod}; Amount={payment.AmountPaid:C2}; Status={payment.Status}; Notes={payment.Notes ?? "None"}";
+
+            payment.PaymentMethod = string.IsNullOrWhiteSpace(request.PaymentMethod) ? payment.PaymentMethod : request.PaymentMethod.Trim();
+            payment.AmountPaid = Math.Round(request.AmountPaid, 2);
+            payment.Notes = string.IsNullOrWhiteSpace(request.Notes) ? payment.Notes : request.Notes.Trim();
+            payment.Status = "Corrected";
+            payment.LastModifiedBy = tenantProvider.CurrentActor;
+            payment.LastModifiedAt = DateTime.UtcNow;
+            payment.LastActionReason = request.Reason.Trim();
+            payment.UpdatedAt = DateTime.UtcNow;
+            payment.IsSynced = false;
+
+            if (payment.Purchase != null)
+            {
+                payment.Purchase.PaymentMethod = payment.PaymentMethod;
+                payment.Purchase.UpdatedAt = DateTime.UtcNow;
+                payment.Purchase.IsSynced = false;
+            }
+
+            string after = $"Method={payment.PaymentMethod}; Amount={payment.AmountPaid:C2}; Status={payment.Status}; Notes={payment.Notes ?? "None"}";
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                TenantCode = tenantProvider.CurrentTenant,
+                EntityType = "Payment",
+                EntityId = payment.PaymentId,
+                EntityName = $"{payment.TransactionId} ({payment.Customer?.FullName ?? "Customer"})",
+                Action = "Corrected",
+                Reason = request.Reason.Trim(),
+                PreviousValues = before,
+                UpdatedValues = after,
+                PerformedBy = tenantProvider.CurrentActor,
+                ActorRole = tenantProvider.CurrentRole,
+                PerformedAt = DateTime.UtcNow
+            });
+
+            await db.SaveChangesAsync();
+            return ToDto(payment);
+        }
+
+        public async Task<PaymentDto?> VoidPaymentAsync(int id, PaymentVoidRequest request)
+        {
+            if (tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
+                throw new UnauthorizedAccessException("Only authorized Managers or Admins can void payment records.");
+
+            if (string.IsNullOrWhiteSpace(request.Reason))
+                throw new ArgumentException("A reason is required when voiding a payment.");
+
+            using var db = tenantProvider.CreateActiveDbContext();
+            var payment = await BaseQuery(db).FirstOrDefaultAsync(p => p.PaymentId == id);
+            if (payment is null) return null;
+
+            if (payment.Status.Equals("Voided", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("This payment record is already voided.");
+
+            string before = $"Method={payment.PaymentMethod}; Amount={payment.AmountPaid:C2}; Status={payment.Status}";
+
+            payment.Status = "Voided";
+            payment.LastModifiedBy = tenantProvider.CurrentActor;
+            payment.LastModifiedAt = DateTime.UtcNow;
+            payment.LastActionReason = request.Reason.Trim();
+            payment.UpdatedAt = DateTime.UtcNow;
+            payment.IsSynced = false;
+
+            string after = $"Method={payment.PaymentMethod}; Amount={payment.AmountPaid:C2}; Status=Voided";
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                TenantCode = tenantProvider.CurrentTenant,
+                EntityType = "Payment",
+                EntityId = payment.PaymentId,
+                EntityName = $"{payment.TransactionId} ({payment.Customer?.FullName ?? "Customer"})",
+                Action = "Voided",
+                Reason = request.Reason.Trim(),
+                PreviousValues = before,
+                UpdatedValues = after,
+                PerformedBy = tenantProvider.CurrentActor,
+                ActorRole = tenantProvider.CurrentRole,
+                PerformedAt = DateTime.UtcNow
+            });
+
+            await db.SaveChangesAsync();
+            return ToDto(payment);
+        }
+
+        public static PaymentDto ToDto(Payment p) => new()
+        {
+            PaymentId = p.PaymentId,
+            TransactionId = p.TransactionId,
+            PurchaseId = p.PurchaseId,
+            CustomerId = p.CustomerId,
+            CustomerName = p.Customer?.FullName ?? string.Empty,
+            CustomerEmail = p.Customer?.EmailAddress ?? string.Empty,
+            AmountPaid = p.AmountPaid,
+            PaymentMethod = p.PaymentMethod,
+            PaymentDate = p.PaymentDate,
+            Status = p.Status,
+            Notes = p.Notes,
+            RecordedBy = p.RecordedBy,
+            LastModifiedBy = p.LastModifiedBy,
+            LastModifiedAt = p.LastModifiedAt,
+            LastActionReason = p.LastActionReason,
+            ItemsSummary = p.Purchase != null
+                ? string.Join(", ", p.Purchase.PurchaseItems.Select(i => $"{i.Quantity}x {i.ProductName}"))
+                : string.Empty,
+            PurchaseTotal = p.Purchase?.TotalAmount ?? p.AmountPaid
+        };
+    }
+}
+
+================================================================================
+FILE: CRMCoffeeShop.api\Services\ProductService.cs
+================================================================================
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.domain.entities;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.EntityFrameworkCore;
+
+namespace CRMCoffeeShop.api.Services;
+
+public interface IProductService
+{
+    Task<List<Product>> GetAllAsync(bool includeArchived = false);
+    Task<Product> CreateAsync(ProductRequest r);
+    Task<Product?> UpdateAsync(int id, ProductRequest r);
+    Task<bool> ArchiveAsync(int id, string reason);
+    Task<bool> RestoreAsync(int id, string reason);
+}
+
+public class ProductService(ITenantContextProvider tenantProvider) : IProductService
+{
+    public async Task<List<Product>> GetAllAsync(bool includeArchived = false)
+    {
+        using var db = tenantProvider.CreateActiveDbContext();
+        var query = db.Products.AsNoTracking();
+        query = includeArchived ? query.Where(p => p.IsArchived) : query.Where(p => !p.IsArchived);
+        return await query.OrderBy(p => p.ProductName).ToListAsync();
+    }
+
+    public async Task<Product> CreateAsync(ProductRequest r)
+    {
+        using var db = tenantProvider.CreateActiveDbContext();
+        var code = string.IsNullOrWhiteSpace(r.ProductCode)
+            ? $"PRD-{Guid.NewGuid().ToString("N")[..8].ToUpper()}"
+            : r.ProductCode.Trim();
+
+        if (await db.Products.AnyAsync(p => p.ProductCode == code))
+            throw new InvalidOperationException($"Product code '{code}' already exists.");
+
+        var p = new Product
+        {
+            ProductCode = code,
+            ProductName = r.ProductName.Trim(),
+            Category = string.IsNullOrWhiteSpace(r.Category) ? "Beverage" : r.Category.Trim(),
+            UnitPrice = r.UnitPrice,
+            IsActive = r.IsActive,
+            UpdatedAt = DateTime.UtcNow,
+            IsSynced = false
+        };
+        db.Products.Add(p);
+        await db.SaveChangesAsync();
+
+        db.AuditLogs.Add(new AuditLog
+        {
+            EntityType = "Product",
+            EntityId = p.ProductId,
+            EntityName = p.ProductName,
+            Action = "Created",
+            Reason = "Added new product",
+            PerformedBy = tenantProvider.CurrentActor,
+            ActorRole = tenantProvider.CurrentRole
+        });
+        await db.SaveChangesAsync();
+        return p;
+    }
+
+    public async Task<Product?> UpdateAsync(int id, ProductRequest r)
+    {
+        using var db = tenantProvider.CreateActiveDbContext();
+        var p = await db.Products.FindAsync(id);
+        if (p is null) return null;
+
+        p.ProductName = r.ProductName.Trim();
+        p.Category = string.IsNullOrWhiteSpace(r.Category) ? p.Category : r.Category.Trim();
+        p.UnitPrice = r.UnitPrice;
+        p.IsActive = r.IsActive;
+        p.UpdatedAt = DateTime.UtcNow;
+        p.IsSynced = false;
+
+        db.AuditLogs.Add(new AuditLog
+        {
+            EntityType = "Product",
+            EntityId = p.ProductId,
+            EntityName = p.ProductName,
+            Action = "Updated",
+            Reason = "Updated product details/price",
+            PerformedBy = tenantProvider.CurrentActor,
+            ActorRole = tenantProvider.CurrentRole
+        });
+
+        await db.SaveChangesAsync();
+        return p;
+    }
+
+    public async Task<bool> ArchiveAsync(int id, string reason)
+    {
+        using var db = tenantProvider.CreateActiveDbContext();
+        var p = await db.Products.FindAsync(id);
+        if (p is null) return false;
+
+        p.IsArchived = true;
+        p.IsActive = false;
+        p.ArchivedAt = DateTime.UtcNow;
+        p.ArchiveReason = reason;
+        p.ArchivedBy = tenantProvider.CurrentActor;
+        p.UpdatedAt = DateTime.UtcNow;
+        p.IsSynced = false;
+
+        db.AuditLogs.Add(new AuditLog
+        {
+            EntityType = "Product",
+            EntityId = id,
+            EntityName = p.ProductName,
+            Action = "Archived",
+            Reason = reason,
+            PerformedBy = tenantProvider.CurrentActor,
+            ActorRole = tenantProvider.CurrentRole
+        });
+
+        await db.SaveChangesAsync();
+        return true;
+    }
+
+    public async Task<bool> RestoreAsync(int id, string reason)
+    {
+        if (tenantProvider.CurrentRole == "Staff")
+            throw new UnauthorizedAccessException("Staff role cannot restore archived products.");
+
+        using var db = tenantProvider.CreateActiveDbContext();
+        var p = await db.Products.FindAsync(id);
+        if (p is null) return false;
+
+        p.IsArchived = false;
+        p.IsActive = true;
+        p.ArchivedAt = null;
+        p.ArchiveReason = null;
+        p.ArchivedBy = null;
+        p.UpdatedAt = DateTime.UtcNow;
+        p.IsSynced = false;
+
+        db.AuditLogs.Add(new AuditLog
+        {
+            EntityType = "Product",
+            EntityId = id,
+            EntityName = p.ProductName,
+            Action = "Restored",
+            Reason = reason,
+            PerformedBy = tenantProvider.CurrentActor,
+            ActorRole = tenantProvider.CurrentRole
+        });
+
+        await db.SaveChangesAsync();
+        return true;
+    }
+}
+

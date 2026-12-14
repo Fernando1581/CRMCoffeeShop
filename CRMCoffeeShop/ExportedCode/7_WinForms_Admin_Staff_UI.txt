@@ -1,0 +1,1248 @@
+============================================================
+FILE: ManagerUI\UI\Admin\AdminAccountsViewControl.cs
+============================================================
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using ManagerUI.Services;
+using ManagerUI.UI.Shared;
+
+namespace ManagerUI.UI.Admin
+{
+    public class AdminAccountsViewControl : UserControl
+    {
+        private readonly ApiService _apiService;
+        private readonly string _tenantScope;
+        private readonly DataGridView _grid;
+        private List<AccountItemClientDto> _accounts = new();
+
+        public AdminAccountsViewControl(ApiService apiService, string tenantScope = "TenantA")
+        {
+            _apiService = apiService;
+            _tenantScope = tenantScope;
+            Dock = DockStyle.Fill;
+            BackColor = DialogHelper.BgColor;
+
+            var tlp = DialogHelper.CreatePageLayout("Manage User Accounts", out var toolbar);
+
+            var btnAdd = DialogHelper.CreatePrimaryButton("+ Add Account", 150, 38);
+            btnAdd.Dock = DockStyle.Right;
+            btnAdd.Click += async (_, _) => await ShowAccountModalAsync(null);
+            toolbar.Controls.Add(btnAdd);
+
+            _grid = DialogHelper.CreateCenteredGrid();
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Username", HeaderText = "Username", FillWeight = 20 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "FullName", HeaderText = "Full Name", FillWeight = 28 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Role", HeaderText = "Role", FillWeight = 16 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "TenantCode", HeaderText = "Tenant", FillWeight = 14 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "IsActive", HeaderText = "Active", FillWeight = 10 });
+            _grid.Columns.Add(new DataGridViewButtonColumn
+            {
+                Name = "colEdit",
+                HeaderText = "Edit",
+                Text = "✏️",
+                UseColumnTextForButtonValue = true,
+                FillWeight = 6
+            });
+            _grid.Columns.Add(new DataGridViewButtonColumn
+            {
+                Name = "colDelete",
+                HeaderText = "Delete",
+                Text = "🗑️",
+                UseColumnTextForButtonValue = true,
+                FillWeight = 6
+            });
+
+            _grid.CellContentClick += async (_, e) =>
+            {
+                if (e.RowIndex < 0 || _grid.Rows[e.RowIndex].DataBoundItem is not AccountItemClientDto selected)
+                    return;
+
+                var colName = _grid.Columns[e.ColumnIndex].Name;
+                if (colName == "colEdit")
+                    await ShowAccountModalAsync(selected);
+                else if (colName == "colDelete")
+                    await DeleteAccountAsync(selected);
+            };
+
+            tlp.Controls.Add(_grid, 0, 2);
+            Controls.Add(tlp);
+        }
+
+        public async Task ReloadAsync()
+        {
+            _accounts = await _apiService.GetAccountsListAsync();
+            _grid.DataSource = null;
+            _grid.DataSource = _accounts;
+        }
+
+        private async Task DeleteAccountAsync(AccountItemClientDto selected)
+        {
+            if (MessageBox.Show(
+                    $"Are you sure you want to delete account '{selected.Username}'?",
+                    "Confirm Delete",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            try
+            {
+                await _apiService.DeleteAccountItemAsync(selected.AppUserId);
+                DialogHelper.ShowSuccess($"Account '{selected.Username}' deleted.");
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                DialogHelper.ShowError(ex.Message);
+            }
+        }
+
+        private async Task ShowAccountModalAsync(AccountItemClientDto? existing)
+        {
+            bool isSuperAdmin = _apiService.Role.Equals("Super Admin", StringComparison.OrdinalIgnoreCase);
+            List<BranchItemClientDto> branches = new();
+            if (isSuperAdmin)
+            {
+                try { branches = await _apiService.GetBranchesListAsync(); } catch { }
+            }
+
+            using var modal = DialogHelper.CreateStandardModal(
+                existing == null ? "Add New Account" : $"Edit Account: {existing.Username}",
+                440,
+                420);
+
+            var lblUser = new Label { Text = "Username:", Location = new Point(20, 55), AutoSize = true };
+            var txtUser = new TextBox
+            {
+                Location = new Point(20, 77),
+                Width = 390,
+                Text = existing?.Username ?? string.Empty,
+                ReadOnly = existing != null
+            };
+
+            var lblName = new Label { Text = "Full Name:", Location = new Point(20, 112), AutoSize = true };
+            var txtName = new TextBox
+            {
+                Location = new Point(20, 134),
+                Width = 390,
+                Text = existing?.FullName ?? string.Empty
+            };
+
+            var lblRole = new Label { Text = "Role:", Location = new Point(20, 169), AutoSize = true };
+            var cmbRole = new ComboBox { Location = new Point(20, 191), Width = 185, DropDownStyle = ComboBoxStyle.DropDownList };
+            if (isSuperAdmin)
+            {
+                cmbRole.Items.Add("Admin");
+                cmbRole.SelectedIndex = 0;
+            }
+            else
+            {
+                cmbRole.Items.AddRange(new object[] { "Manager", "Staff" });
+                cmbRole.SelectedItem = existing != null && cmbRole.Items.Contains(existing.Role) ? existing.Role : "Staff";
+            }
+
+            var lblTenant = new Label { Text = "Tenant:", Location = new Point(225, 169), AutoSize = true };
+            var cmbTenant = new ComboBox { Location = new Point(225, 191), Width = 185, DropDownStyle = ComboBoxStyle.DropDownList };
+            if (isSuperAdmin)
+            {
+                foreach (var b in branches)
+                    cmbTenant.Items.Add(b.CompanyCode);
+                if (!string.IsNullOrWhiteSpace(existing?.TenantCode) && !cmbTenant.Items.Contains(existing.TenantCode))
+                    cmbTenant.Items.Add(existing.TenantCode);
+                if (cmbTenant.Items.Count > 0)
+                    cmbTenant.SelectedItem = existing?.TenantCode ?? cmbTenant.Items[0];
+            }
+            else
+            {
+                var scoped = string.IsNullOrWhiteSpace(_tenantScope) || _tenantScope == "ALL"
+                    ? _apiService.TenantCode
+                    : _tenantScope;
+                cmbTenant.Items.Add(scoped);
+                cmbTenant.SelectedIndex = 0;
+                cmbTenant.Enabled = false;
+            }
+
+            var lblPass = new Label
+            {
+                Text = existing == null ? "Password:" : "New Password (leave blank to keep current):",
+                Location = new Point(20, 228),
+                AutoSize = true
+            };
+            var txtPass = new TextBox
+            {
+                Location = new Point(20, 250),
+                Width = 390,
+                UseSystemPasswordChar = true
+            };
+
+            var chkActive = new CheckBox
+            {
+                Text = "Account Active",
+                Location = new Point(20, 286),
+                AutoSize = true,
+                Checked = existing?.IsActive ?? true,
+                Enabled = existing != null
+            };
+
+            var btnSave = DialogHelper.CreatePrimaryButton(
+                existing == null ? "Create Account" : "Save Account Changes",
+                390,
+                40);
+            btnSave.Location = new Point(20, 322);
+
+            btnSave.Click += async (_, _) =>
+            {
+                if (string.IsNullOrWhiteSpace(txtUser.Text) || string.IsNullOrWhiteSpace(txtName.Text))
+                {
+                    DialogHelper.ShowError("Username and Full Name are required.");
+                    return;
+                }
+
+                if (existing == null && string.IsNullOrWhiteSpace(txtPass.Text))
+                {
+                    DialogHelper.ShowError("Password is required for a new account.");
+                    return;
+                }
+
+                btnSave.Enabled = false;
+                try
+                {
+                    if (existing == null)
+                    {
+                        await _apiService.CreateAccountItemAsync(new AccountSaveClientRequest
+                        {
+                            Username = txtUser.Text.Trim(),
+                            FullName = txtName.Text.Trim(),
+                            Password = txtPass.Text,
+                            Role = cmbRole.Text,
+                            TenantCode = cmbTenant.Text,
+                            IsActive = true
+                        });
+                        DialogHelper.ShowSuccess($"Account '{txtUser.Text.Trim()}' created.");
+                    }
+                    else
+                    {
+                        await _apiService.UpdateAccountItemAsync(existing.AppUserId, new AccountSaveClientRequest
+                        {
+                            Username = existing.Username,
+                            FullName = txtName.Text.Trim(),
+                            NewPassword = string.IsNullOrWhiteSpace(txtPass.Text) ? null : txtPass.Text,
+                            Role = cmbRole.Text,
+                            TenantCode = cmbTenant.Text,
+                            IsActive = chkActive.Checked
+                        });
+                        DialogHelper.ShowSuccess($"Account '{existing.Username}' updated.");
+                    }
+
+                    modal.DialogResult = DialogResult.OK;
+                    await ReloadAsync();
+                }
+                catch (Exception ex)
+                {
+                    DialogHelper.ShowError(ex.Message);
+                }
+                finally
+                {
+                    btnSave.Enabled = true;
+                }
+            };
+
+            modal.Controls.AddRange(new Control[]
+            {
+                lblUser, txtUser, lblName, txtName, lblRole, cmbRole,
+                lblTenant, cmbTenant, lblPass, txtPass, chkActive, btnSave
+            });
+            modal.ClientSize = new Size(modal.ClientSize.Width, btnSave.Bottom + 20);
+            modal.ShowDialog();
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\UI\Admin\AdminBranchesViewControl.cs
+============================================================
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using ManagerUI.Services;
+using ManagerUI.UI.Shared;
+
+namespace ManagerUI.UI.Admin
+{
+    public class AdminBranchesViewControl : UserControl
+    {
+        private readonly ApiService _apiService;
+        private readonly DataGridView _grid;
+        private List<BranchItemClientDto> _branches = new();
+
+        public AdminBranchesViewControl(ApiService apiService)
+        {
+            _apiService = apiService;
+            Dock = DockStyle.Fill;
+            BackColor = DialogHelper.BgColor;
+
+            bool isSuperAdmin = _apiService.Role.Equals("Super Admin", StringComparison.OrdinalIgnoreCase);
+            var tlp = DialogHelper.CreatePageLayout("Branch / Tenant Management", out var toolbar);
+
+            if (isSuperAdmin)
+            {
+                var btnAdd = DialogHelper.CreatePrimaryButton("+ Add Branch", 150, 38);
+                btnAdd.Dock = DockStyle.Right;
+                btnAdd.Click += (_, _) => ShowBranchModal(null);
+                toolbar.Controls.Add(btnAdd);
+            }
+
+            _grid = DialogHelper.CreateCenteredGrid();
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CompanyCode", HeaderText = "Tenant Code", FillWeight = 22 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CompanyName", HeaderText = "Branch Name", FillWeight = 54 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "IsActive", HeaderText = "Active", FillWeight = 14 });
+            _grid.Columns.Add(new DataGridViewButtonColumn
+            {
+                Name = "colEdit",
+                HeaderText = "Edit",
+                Text = "✏️",
+                UseColumnTextForButtonValue = true,
+                FillWeight = 10
+            });
+
+            _grid.CellContentClick += (_, e) =>
+            {
+                if (e.RowIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == "colEdit" &&
+                    _grid.Rows[e.RowIndex].DataBoundItem is BranchItemClientDto selected)
+                {
+                    ShowBranchModal(selected);
+                }
+            };
+
+            tlp.Controls.Add(_grid, 0, 2);
+            Controls.Add(tlp);
+        }
+
+        public async Task ReloadAsync()
+        {
+            _branches = await _apiService.GetBranchesListAsync();
+            _grid.DataSource = null;
+            _grid.DataSource = _branches;
+        }
+
+        private void ShowBranchModal(BranchItemClientDto? existing)
+        {
+            bool isSuperAdmin = _apiService.Role.Equals("Super Admin", StringComparison.OrdinalIgnoreCase);
+
+            using var modal = DialogHelper.CreateStandardModal(
+                existing == null ? "Add New Tenant / Branch" : $"Edit Branch: {existing.CompanyCode}",
+                430,
+                300);
+
+            var lblCode = new Label { Text = "Tenant Code (e.g., TenantD):", Location = new Point(20, 55), AutoSize = true };
+            var txtCode = new TextBox
+            {
+                Location = new Point(20, 77),
+                Width = 380,
+                Text = existing?.CompanyCode ?? string.Empty,
+                ReadOnly = existing != null
+            };
+
+            var lblName = new Label { Text = "Branch / Organization Name:", Location = new Point(20, 115), AutoSize = true };
+            var txtName = new TextBox
+            {
+                Location = new Point(20, 137),
+                Width = 380,
+                Text = existing?.CompanyName ?? string.Empty
+            };
+
+            var chkActive = new CheckBox
+            {
+                Text = "Branch Active",
+                Location = new Point(20, 175),
+                AutoSize = true,
+                Checked = existing?.IsActive ?? true,
+                Enabled = isSuperAdmin
+            };
+
+            var btnSave = DialogHelper.CreatePrimaryButton(
+                existing == null ? "Create Tenant & Branch" : "Save Branch Changes",
+                380,
+                40);
+            btnSave.Location = new Point(20, 212);
+
+            btnSave.Click += async (_, _) =>
+            {
+                if (string.IsNullOrWhiteSpace(txtCode.Text) || string.IsNullOrWhiteSpace(txtName.Text))
+                {
+                    DialogHelper.ShowError("Tenant Code and Branch Name are required.");
+                    return;
+                }
+
+                btnSave.Enabled = false;
+                try
+                {
+                    await _apiService.SaveBranchItemAsync(new BranchItemClientDto
+                    {
+                        CompanyId = existing?.CompanyId ?? 0,
+                        CompanyCode = txtCode.Text.Trim(),
+                        CompanyName = txtName.Text.Trim(),
+                        IsActive = chkActive.Checked
+                    });
+
+                    DialogHelper.ShowSuccess(existing == null
+                        ? $"Tenant '{txtCode.Text.Trim()}' created and initialized."
+                        : $"Branch '{txtName.Text.Trim()}' updated.");
+                    modal.DialogResult = DialogResult.OK;
+                    await ReloadAsync();
+                }
+                catch (Exception ex)
+                {
+                    DialogHelper.ShowError(ex.Message);
+                }
+                finally
+                {
+                    btnSave.Enabled = true;
+                }
+            };
+
+            modal.Controls.AddRange(new Control[] { lblCode, txtCode, lblName, txtName, chkActive, btnSave });
+            modal.ClientSize = new Size(modal.ClientSize.Width, btnSave.Bottom + 20);
+            modal.ShowDialog();
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\UI\Admin\AdminForm.cs
+============================================================
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using CRMCoffeeShop.domain.entities;
+using ManagerUI.Services;
+using ManagerUI.UI.Shared;
+
+namespace ManagerUI.UI.Admin
+{
+    public partial class AdminForm : Form
+    {
+        private readonly ApiService _apiService;
+        private readonly string _user;
+        private readonly string _tenant;
+
+        private Panel _pnlSidebar = null!;
+        private Label _lblSubHeader = null!;
+        private Panel? _pnlMainContent;
+
+        private CustomersViewControl _customersView = null!;
+        private PurchasesViewControl _purchasesView = null!;
+        private PaymentsViewControl _paymentsView = null!;
+        private AdminPromotionsViewControl _promotionsView = null!;
+        private AdminBranchesViewControl _branchesView = null!;
+        private AdminRoomsViewControl _roomsView = null!;
+        private AdminAccountsViewControl _accountsView = null!;
+        private AdminReportsViewControl _reportsView = null!;
+        private AuditLogsViewControl _auditView = null!;
+
+        private readonly Color _sidebarColor = Color.FromArgb(92, 58, 33);
+        private readonly Color _primaryColor = Color.FromArgb(245, 158, 11);
+
+        public AdminForm(ApiService apiService)
+        {
+            _apiService = apiService;
+            _user = apiService.Username;
+            _tenant = apiService.TenantCode;
+            SetupUI();
+            _ = InitializePortalAsync();
+        }
+
+        public AdminForm(string username, string tenantCode = "TenantA")
+            : this(new ApiService(tenantCode, username, "Admin")) { }
+
+        private async Task InitializePortalAsync()
+        {
+            var sub = await _apiService.GetMySubscriptionAsync(forceRefresh: true);
+            if (sub == null || !sub.IsValid)
+            {
+                DialogHelper.ShowError(
+                    $"Subscription Inactive ({sub?.EffectiveStatus ?? "Unassigned"}).\n" +
+                    "Please contact your Super Admin to activate or renew your subscription.");
+                Close();
+                return;
+            }
+
+            _lblSubHeader.Text = $"ADMIN • {_tenant.ToUpper()} ({sub.PlanCode})";
+            BuildDynamicNavigation(sub);
+
+            await _customersView.ReloadAsync();
+            await _purchasesView.ReloadAsync();
+            await _paymentsView.ReloadAsync();
+            await _promotionsView.ReloadAsync();
+            await _accountsView.ReloadAsync();
+            await _auditView.ReloadAsync();
+
+            if (sub.HasFeature(SubscriptionFeatureKeys.BranchManagement))
+                await _branchesView.ReloadAsync();
+
+            if (sub.HasFeature(SubscriptionFeatureKeys.FunctionRooms))
+                await _roomsView.ReloadAsync();
+
+            if (sub.HasFeature(SubscriptionFeatureKeys.AdvancedReports))
+                await _reportsView.ReloadAsync();
+        }
+
+        private void SetupUI()
+        {
+            Text = $"Kopi & Co - Admin Portal ({_user} | {_tenant})";
+            DialogHelper.ApplyStandardWindowSize(this);
+            BackColor = DialogHelper.BgColor;
+            Font = new Font("Segoe UI", 10f);
+
+            _pnlSidebar = new Panel { Dock = DockStyle.Left, Width = 250, BackColor = _sidebarColor };
+            Controls.Add(_pnlSidebar);
+
+            var pnlLogoBg = new Panel { Location = new Point(20, 20), Size = new Size(50, 50), BackColor = Color.White };
+            try
+            {
+                pnlLogoBg.Controls.Add(new PictureBox
+                {
+                    Image = Image.FromFile("Resources/logo.png"),
+                    SizeMode = PictureBoxSizeMode.Zoom,
+                    Dock = DockStyle.Fill,
+                    Padding = new Padding(2)
+                });
+            }
+            catch
+            {
+                pnlLogoBg.Controls.Add(new Label
+                {
+                    Text = "☕",
+                    Font = new Font("Segoe UI", 20f),
+                    ForeColor = _primaryColor,
+                    Dock = DockStyle.Fill,
+                    TextAlign = ContentAlignment.MiddleCenter
+                });
+            }
+            _pnlSidebar.Controls.Add(pnlLogoBg);
+
+            _pnlSidebar.Controls.Add(new Label
+            {
+                Text = "Kopi & Co",
+                Font = new Font("Segoe UI", 18f, FontStyle.Bold),
+                ForeColor = Color.White,
+                Location = new Point(80, 22),
+                Width = 160,
+                Height = 30,
+                UseMnemonic = false
+            });
+
+            _lblSubHeader = new Label
+            {
+                Text = $"ADMIN • {_tenant.ToUpper()}",
+                Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+                ForeColor = _primaryColor,
+                Location = new Point(82, 56),
+                AutoSize = true
+            };
+            _pnlSidebar.Controls.Add(_lblSubHeader);
+
+            var btnLogout = new Button
+            {
+                Text = "🚪 Logout",
+                Dock = DockStyle.Bottom,
+                Height = 48,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = _sidebarColor,
+                ForeColor = Color.White,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(30, 0, 0, 0)
+            };
+            btnLogout.FlatAppearance.BorderSize = 0;
+            btnLogout.Click += (_, _) => Close();
+            _pnlSidebar.Controls.Add(btnLogout);
+
+            _pnlMainContent = new Panel { Dock = DockStyle.Fill };
+            Controls.Add(_pnlMainContent);
+            _pnlMainContent.BringToFront();
+
+            _customersView = new CustomersViewControl(_apiService);
+            _purchasesView = new PurchasesViewControl(_apiService);
+            _paymentsView = new PaymentsViewControl(_apiService);
+            _promotionsView = new AdminPromotionsViewControl(_apiService);
+            _branchesView = new AdminBranchesViewControl(_apiService);
+            _roomsView = new AdminRoomsViewControl(_apiService);
+            _accountsView = new AdminAccountsViewControl(_apiService, _tenant);
+            _reportsView = new AdminReportsViewControl(_apiService);
+            _auditView = new AuditLogsViewControl(_apiService, "Branch Support & Activity Logs");
+
+            _pnlMainContent.Controls.AddRange(new Control[]
+            {
+                _customersView, _purchasesView, _paymentsView, _promotionsView,
+                _branchesView, _roomsView, _accountsView, _reportsView, _auditView
+            });
+
+            ShowView(_customersView);
+        }
+
+        private void BuildDynamicNavigation(TenantSubscriptionClientDto sub)
+        {
+            var navItems = new List<(string Label, Func<Task> OnOpen)>
+            {
+                ("👥  Customer Records", async () => { ShowView(_customersView); await _customersView.ReloadAsync(); }),
+                ("🛒  Customer Purchases", async () => { ShowView(_purchasesView); await _purchasesView.ReloadAsync(); }),
+                ("💳  Payments", async () => { ShowView(_paymentsView); await _paymentsView.ReloadAsync(); }),
+                ("🏷️  Promotions & Rewards", async () => { ShowView(_promotionsView); await _promotionsView.ReloadAsync(); })
+            };
+
+            if (sub.HasFeature(SubscriptionFeatureKeys.BranchManagement))
+            {
+                navItems.Add(("🏢  Branch Management", async () => { ShowView(_branchesView); await _branchesView.ReloadAsync(); }));
+            }
+
+            if (sub.HasFeature(SubscriptionFeatureKeys.FunctionRooms))
+            {
+                navItems.Add(("🚪  Function Rooms", async () => { ShowView(_roomsView); await _roomsView.ReloadAsync(); }));
+            }
+
+            navItems.Add(("👤  Manage Accounts", async () => { ShowView(_accountsView); await _accountsView.ReloadAsync(); }));
+
+            if (sub.HasFeature(SubscriptionFeatureKeys.AdvancedReports))
+            {
+                navItems.Add(("📈  Reports Center", async () => { ShowView(_reportsView); await _reportsView.ReloadAsync(); }));
+            }
+
+            navItems.Add(("📋  Audit Logs", async () => { ShowView(_auditView); await _auditView.ReloadAsync(); }));
+
+            int top = 100;
+            Button? firstBtn = null;
+            foreach (var item in navItems)
+            {
+                var btn = DialogHelper.CreateSidebarButton(
+                    _pnlSidebar,
+                    item.Label,
+                    top,
+                    _sidebarColor,
+                    _primaryColor,
+                    async (_, _) => await item.OnOpen(),
+                    44);
+                btn.UseMnemonic = false;
+                firstBtn ??= btn;
+                top += 48;
+            }
+
+            if (firstBtn != null)
+            {
+                DialogHelper.ActivateSidebarButton(_pnlSidebar, firstBtn, _sidebarColor, _primaryColor);
+            }
+        }
+
+        private void ShowView(UserControl target)
+        {
+            if (_pnlMainContent == null) return;
+            foreach (Control c in _pnlMainContent.Controls)
+                c.Visible = c == target;
+            target.BringToFront();
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\UI\Admin\AdminPromotionsViewControl.cs
+============================================================
+using System;
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using ManagerUI.Services;
+using ManagerUI.UI.Shared;
+
+namespace ManagerUI.UI.Admin
+{
+    public class AdminPromotionsViewControl : UserControl
+    {
+        private readonly ApiService _apiService;
+        private readonly DataGridView _gridPromotions;
+
+        public AdminPromotionsViewControl(ApiService apiService)
+        {
+            _apiService = apiService;
+            Dock = DockStyle.Fill;
+            BackColor = DialogHelper.BgColor;
+
+            var tlp = DialogHelper.CreatePageLayout("Promotions & Rewards", out var toolbar);
+            var btnAdd = DialogHelper.CreatePrimaryButton("➕ Add Promotion", 180, 38);
+            btnAdd.Dock = DockStyle.Right;
+            btnAdd.Click += (_, _) => ShowAddPromotionModal();
+            toolbar.Controls.Add(btnAdd);
+
+            _gridPromotions = DialogHelper.CreateCenteredGrid();
+            _gridPromotions.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "PromoName", HeaderText = "Promotion Name", FillWeight = 30 });
+            _gridPromotions.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "TargetSegment", HeaderText = "Segment", FillWeight = 16 });
+            _gridPromotions.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "DiscountDisplay", HeaderText = "Discount", FillWeight = 20 });
+            _gridPromotions.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "ComputedStatus", HeaderText = "Status", FillWeight = 14 });
+            _gridPromotions.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "TargetedCustomerCount", HeaderText = "Targeted", FillWeight = 10 });
+            _gridPromotions.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "ConversionRatePercent", HeaderText = "Conv %", FillWeight = 10 });
+
+            tlp.Controls.Add(_gridPromotions, 0, 2);
+            Controls.Add(tlp);
+        }
+
+        public async Task ReloadAsync() =>
+            _gridPromotions.DataSource = await _apiService.GetSegmentPromotionsAsync();
+
+        private void ShowAddPromotionModal()
+        {
+            using var modal = DialogHelper.CreateStandardModal("Add New Promotion", 400, 340);
+            var lblName = new Label { Text = "Promotion Name:", Location = new Point(20, 60), AutoSize = true };
+            var txtName = new TextBox { Location = new Point(20, 82), Width = 360 };
+            var lblSeg = new Label { Text = "Target Segment:", Location = new Point(20, 118), AutoSize = true };
+            var cmbSeg = new ComboBox { Location = new Point(20, 140), Width = 360, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbSeg.Items.AddRange(new object[] { "All", "VIP", "Frequent", "Inactive", "New" });
+            cmbSeg.SelectedIndex = 0;
+            var lblDisc = new Label { Text = "Discount Label (e.g., 20% OFF):", Location = new Point(20, 176), AutoSize = true };
+            var txtDisc = new TextBox { Location = new Point(20, 198), Width = 360 };
+            var btnSave = DialogHelper.CreatePrimaryButton("Save Promotion", 360, 40);
+            btnSave.Location = new Point(20, 250);
+
+            btnSave.Click += async (_, _) =>
+            {
+                if (string.IsNullOrWhiteSpace(txtName.Text) || string.IsNullOrWhiteSpace(txtDisc.Text))
+                {
+                    DialogHelper.ShowError("Promotion name and discount label are required.");
+                    return;
+                }
+                btnSave.Enabled = false;
+                try
+                {
+                    await _apiService.CreateSegmentPromotionAsync(new SegmentPromotionRequestDto
+                    {
+                        PromoName = txtName.Text.Trim(),
+                        Description = txtName.Text.Trim(),
+                        DiscountDisplay = txtDisc.Text.Trim(),
+                        DiscountPercent = 0,
+                        TargetSegment = cmbSeg.Text,
+                        StartDate = DateTime.Today,
+                        EndDate = DateTime.Today.AddDays(30),
+                        IsActive = true
+                    });
+                    DialogHelper.ShowSuccess("Promotion created.");
+                    modal.DialogResult = DialogResult.OK;
+                    await ReloadAsync();
+                }
+                catch (Exception ex)
+                {
+                    DialogHelper.ShowError(ex.Message);
+                }
+                finally
+                {
+                    btnSave.Enabled = true;
+                }
+            };
+
+            modal.Controls.AddRange(new Control[] { lblName, txtName, lblSeg, cmbSeg, lblDisc, txtDisc, btnSave });
+            modal.ShowDialog();
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\UI\Admin\AdminReportsViewControl.cs
+============================================================
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using ManagerUI.Services;
+using ManagerUI.UI.Shared;
+
+namespace ManagerUI.UI.Admin
+{
+    public class AdminReportsViewControl : UserControl
+    {
+        private readonly ApiService _apiService;
+        private readonly ComboBox _cmbAdminReportType;
+        private readonly TextBox _txtAdminReport;
+
+        public AdminReportsViewControl(ApiService apiService)
+        {
+            _apiService = apiService;
+            Dock = DockStyle.Fill;
+            BackColor = DialogHelper.BgColor;
+
+            var tlp = DialogHelper.CreatePageLayout("Administrative CRM Reports", out var toolbar);
+            _cmbAdminReportType = new ComboBox { Location = new Point(0, 6), Width = 320, DropDownStyle = ComboBoxStyle.DropDownList };
+            _cmbAdminReportType.Items.AddRange(new object[]
+            {
+                "Purchase and Sales Report",
+                "Customer Activity Report",
+                "Product Preference Report",
+                "Customer Retention Report",
+                "Customer Support Report",
+                "Promotions & Campaigns Report"
+            });
+            _cmbAdminReportType.SelectedIndex = 0;
+            _cmbAdminReportType.SelectedIndexChanged += async (_, _) => await ReloadAsync();
+            toolbar.Controls.Add(_cmbAdminReportType);
+
+            _txtAdminReport = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ReadOnly = true,
+                Font = new Font("Consolas", 10.5f),
+                BackColor = Color.White,
+                ScrollBars = ScrollBars.Vertical
+            };
+            tlp.Controls.Add(_txtAdminReport, 0, 2);
+            Controls.Add(tlp);
+        }
+
+        public async Task ReloadAsync()
+        {
+            var rep = await _apiService.GetStructuredReportAsync(_cmbAdminReportType.Text);
+            _txtAdminReport.Text = rep.SummaryText;
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\UI\Admin\AdminRoomsViewControl.cs
+============================================================
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using CRMCoffeeShop.domain.entities;
+using ManagerUI.Services;
+using ManagerUI.UI.Shared;
+
+namespace ManagerUI.UI.Admin
+{
+    public class AdminRoomsViewControl : UserControl
+    {
+        private readonly ApiService _apiService;
+        private readonly DataGridView _gridRooms;
+
+        public AdminRoomsViewControl(ApiService apiService)
+        {
+            _apiService = apiService;
+            Dock = DockStyle.Fill;
+            BackColor = DialogHelper.BgColor;
+
+            var tlp = DialogHelper.CreatePageLayout("Function Room Management", out var toolbar);
+            var btnAdd = DialogHelper.CreatePrimaryButton("➕ Add Function Room", 190, 38);
+            btnAdd.Dock = DockStyle.Right;
+            btnAdd.Click += (_, _) => ShowAddRoomModal();
+            toolbar.Controls.Add(btnAdd);
+
+            _gridRooms = DialogHelper.CreateCenteredGrid();
+            _gridRooms.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "RoomName", HeaderText = "Room Name", FillWeight = 45 });
+            _gridRooms.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Capacity", HeaderText = "Capacity (Pax)", FillWeight = 25 });
+            _gridRooms.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Status", HeaderText = "Status", FillWeight = 30 });
+
+            tlp.Controls.Add(_gridRooms, 0, 2);
+            Controls.Add(tlp);
+        }
+
+        public async Task ReloadAsync() =>
+            _gridRooms.DataSource = await _apiService.GetRoomsAsync();
+
+        private void ShowAddRoomModal()
+        {
+            using var modal = DialogHelper.CreateStandardModal("Add Function Room", 400, 290);
+            var lblName = new Label { Text = "Room Name:", Location = new Point(20, 60), AutoSize = true };
+            var txtName = new TextBox { Location = new Point(20, 82), Width = 360 };
+            var lblCap = new Label { Text = "Capacity:", Location = new Point(20, 120), AutoSize = true };
+            var numCap = new NumericUpDown { Location = new Point(20, 142), Width = 360, Minimum = 2, Maximum = 200, Value = 10 };
+            var btnSave = DialogHelper.CreatePrimaryButton("Save Room", 360, 40);
+            btnSave.Location = new Point(20, 195);
+
+            btnSave.Click += async (_, _) =>
+            {
+                if (string.IsNullOrWhiteSpace(txtName.Text))
+                {
+                    DialogHelper.ShowError("Room name required.");
+                    return;
+                }
+                if (await _apiService.SaveRoomAsync(new FunctionRoom { RoomName = txtName.Text.Trim(), Capacity = (int)numCap.Value, Status = "Available" }))
+                {
+                    DialogHelper.ShowSuccess("Function room saved.");
+                    modal.DialogResult = DialogResult.OK;
+                    await ReloadAsync();
+                }
+            };
+
+            modal.Controls.AddRange(new Control[] { lblName, txtName, lblCap, numCap, btnSave });
+            modal.ShowDialog();
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\UI\Staff\StaffForm.cs
+============================================================
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using ManagerUI.Services;
+using ManagerUI.UI.Shared;
+
+namespace ManagerUI.UI.Staff
+{
+    public partial class StaffForm : Form
+    {
+        private readonly ApiService _apiService;
+        private readonly string _user;
+        private readonly string _tenant;
+
+        private Panel? _pnlMainContent;
+        private PurchasesViewControl _purchasesView = null!;
+        private PaymentsViewControl _paymentsView = null!;
+        private CustomersViewControl _customersView = null!;
+        private StaffSupportViewControl _supportView = null!;
+        private Label? _lblSyncBadge;
+        private Label _lblSubHeader = null!;
+
+        private readonly Color _sidebarColor = Color.FromArgb(92, 58, 33);
+        private readonly Color _primaryColor = Color.FromArgb(245, 158, 11);
+
+        public StaffForm() : this("staff_a", "TenantA") { }
+
+        public StaffForm(ApiService apiService)
+        {
+            _apiService = apiService;
+            _user = apiService.Username;
+            _tenant = apiService.TenantCode;
+            SetupUI();
+            _ = RefreshAllAsync();
+        }
+
+        public StaffForm(string username, string tenantCode = "TenantA")
+            : this(new ApiService(tenantCode, username, "Staff")) { }
+
+        private async Task RefreshAllAsync()
+        {
+            var sub = await _apiService.GetMySubscriptionAsync(forceRefresh: true);
+            if (sub == null || !sub.IsValid)
+            {
+                DialogHelper.ShowError(
+                    $"Subscription Inactive ({sub?.EffectiveStatus ?? "Unassigned"}).\n" +
+                    "Please contact your organization administrator or Super Admin.");
+                Close();
+                return;
+            }
+
+            _lblSubHeader.Text = $"STAFF • {_tenant.ToUpper()} ({sub.PlanCode})";
+
+            await _purchasesView.ReloadAsync();
+            await _paymentsView.ReloadAsync();
+            await _customersView.ReloadAsync();
+            await _supportView.ReloadAsync();
+
+            var sync = await _apiService.GetSyncStatusAsync();
+            if (_lblSyncBadge != null)
+            {
+                _lblSyncBadge.Text = sync.IsCloudReachable ? "● Online (Backup Synced)" : "● Local DB Active";
+                _lblSyncBadge.ForeColor = sync.IsCloudReachable ? Color.LightGreen : Color.Gold;
+            }
+        }
+
+        private void SetupUI()
+        {
+            Text = $"Kopi & Co - Staff Front-Desk Portal ({_user} | {_tenant})";
+            DialogHelper.ApplyStandardWindowSize(this);
+            BackColor = DialogHelper.BgColor;
+            Font = new Font("Segoe UI", 10f);
+
+            var pnlSidebar = new Panel { Dock = DockStyle.Left, Width = 250, BackColor = _sidebarColor };
+            Controls.Add(pnlSidebar);
+
+            var pnlLogoBg = new Panel { Location = new Point(20, 20), Size = new Size(50, 50), BackColor = Color.White };
+            try { pnlLogoBg.Controls.Add(new PictureBox { Image = Image.FromFile("Resources/logo.png"), SizeMode = PictureBoxSizeMode.Zoom, Dock = DockStyle.Fill, Padding = new Padding(2) }); }
+            catch { pnlLogoBg.Controls.Add(new Label { Text = "☕", Font = new Font("Segoe UI", 20f), ForeColor = _primaryColor, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter }); }
+            pnlSidebar.Controls.Add(pnlLogoBg);
+
+            pnlSidebar.Controls.Add(new Label { Text = "Kopi & Co", Font = new Font("Segoe UI", 18f, FontStyle.Bold), ForeColor = Color.White, Location = new Point(80, 22), Width = 160, Height = 30, UseMnemonic = false });
+            _lblSubHeader = new Label { Text = $"STAFF • {_tenant.ToUpper()}", Font = new Font("Segoe UI", 8f, FontStyle.Bold), ForeColor = _primaryColor, Location = new Point(82, 56), AutoSize = true };
+            pnlSidebar.Controls.Add(_lblSubHeader);
+
+            var btnFirst = DialogHelper.CreateSidebarButton(pnlSidebar, "🛒  Customer Purchases", 120, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_purchasesView); await _purchasesView.ReloadAsync(); }, 50);
+            DialogHelper.CreateSidebarButton(pnlSidebar, "💳  Payments", 175, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_paymentsView); await _paymentsView.ReloadAsync(); }, 50);
+            DialogHelper.CreateSidebarButton(pnlSidebar, "👥  Customer Records", 230, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_customersView); await _customersView.ReloadAsync(); }, 50);
+            DialogHelper.CreateSidebarButton(pnlSidebar, "💬  Customer Support", 285, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_supportView); await _supportView.ReloadAsync(); }, 50);
+
+            _lblSyncBadge = new Label { Text = "● Local DB Active", Dock = DockStyle.Bottom, Height = 36, ForeColor = Color.LightGreen, Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleCenter };
+            pnlSidebar.Controls.Add(_lblSyncBadge);
+
+            var btnLogout = new Button { Text = "🚪 Logout", Dock = DockStyle.Bottom, Height = 48, FlatStyle = FlatStyle.Flat, BackColor = _sidebarColor, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(30, 0, 0, 0) };
+            btnLogout.FlatAppearance.BorderSize = 0;
+            btnLogout.Click += (_, _) => Close();
+            pnlSidebar.Controls.Add(btnLogout);
+
+            _pnlMainContent = new Panel { Dock = DockStyle.Fill };
+            Controls.Add(_pnlMainContent);
+            _pnlMainContent.BringToFront();
+
+            _purchasesView = new PurchasesViewControl(_apiService);
+            _paymentsView = new PaymentsViewControl(_apiService);
+            _customersView = new CustomersViewControl(_apiService);
+            _supportView = new StaffSupportViewControl(_apiService);
+
+            _pnlMainContent.Controls.AddRange(new Control[] { _purchasesView, _paymentsView, _customersView, _supportView });
+            DialogHelper.ActivateSidebarButton(pnlSidebar, btnFirst, _sidebarColor, _primaryColor);
+            ShowView(_purchasesView);
+        }
+
+        private void ShowView(UserControl target)
+        {
+            if (_pnlMainContent == null) return;
+            foreach (Control c in _pnlMainContent.Controls)
+                c.Visible = c == target;
+            target.BringToFront();
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\UI\Staff\StaffSupportViewControl.cs
+============================================================
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using ManagerUI.Services;
+using ManagerUI.UI.Shared;
+
+namespace ManagerUI.UI.Staff
+{
+    public class SupportTicketRowDto
+    {
+        public int SupportId { get; set; }
+        public int Id => SupportId;
+        public int CustomerId { get; set; }
+        public string CustomerName { get; set; } = string.Empty;
+        public string Type { get; set; } = "Inquiry";
+        public string Message { get; set; } = string.Empty;
+        public string Status { get; set; } = "Pending";
+        public string LockLabel => Status.Equals("Resolved", StringComparison.OrdinalIgnoreCase) ? "Locked" : "✏️";
+    }
+
+    public class StaffSupportViewControl : UserControl
+    {
+        private readonly ApiService _apiService;
+        private readonly DataGridView _gridOpen;
+        private readonly DataGridView _gridLocked;
+        private List<SupportTicketRowDto> _allTickets = new();
+
+        public StaffSupportViewControl(ApiService apiService)
+        {
+            _apiService = apiService;
+            Dock = DockStyle.Fill;
+            BackColor = DialogHelper.BgColor;
+
+            var tlp = DialogHelper.CreatePageLayout("Customer Support (Inquiries, Complaints & Feedback)", out var toolbar);
+
+            var btnAdd = DialogHelper.CreatePrimaryButton("+ Log Customer Support", 210, 38);
+            btnAdd.Dock = DockStyle.Right;
+            btnAdd.UseMnemonic = false;
+            btnAdd.Click += async (_, _) => await ShowTicketModalAsync(null);
+            toolbar.Controls.Add(btnAdd);
+
+            // Balanced 50/50 Layout for Open vs Locked Support Tickets
+            var balancedLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            balancedLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            balancedLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
+            balancedLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
+
+            // Upper Table: Open / Editable Tickets
+            var pnlOpen = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 0, 6) };
+            var lblOpen = new Label
+            {
+                Text = "Open & Editable Support Tickets (Pending)",
+                Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(30, 41, 59),
+                Dock = DockStyle.Top,
+                Height = 30,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+
+            _gridOpen = DialogHelper.CreateCenteredGrid();
+            _gridOpen.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Id", HeaderText = "ID", FillWeight = 8 });
+            _gridOpen.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CustomerName", HeaderText = "Customer", FillWeight = 20 });
+            _gridOpen.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Type", HeaderText = "Type", FillWeight = 12 });
+            _gridOpen.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Message", HeaderText = "Message", FillWeight = 40 });
+            _gridOpen.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Status", HeaderText = "Status", FillWeight = 12 });
+            _gridOpen.Columns.Add(new DataGridViewButtonColumn
+            {
+                Name = "colEdit",
+                HeaderText = "Edit",
+                Text = "✏️",
+                UseColumnTextForButtonValue = true,
+                FillWeight = 8
+            });
+            _gridOpen.CellContentClick += async (_, e) =>
+            {
+                if (e.RowIndex >= 0 && _gridOpen.Columns[e.ColumnIndex].Name == "colEdit" &&
+                    _gridOpen.Rows[e.RowIndex].DataBoundItem is SupportTicketRowDto ticket)
+                {
+                    await ShowTicketModalAsync(ticket);
+                }
+            };
+
+            pnlOpen.Controls.Add(_gridOpen);
+            pnlOpen.Controls.Add(lblOpen);
+
+            // Lower Table: Resolved & Locked Tickets
+            var pnlLocked = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0) };
+            var lblLocked = new Label
+            {
+                Text = "Resolved & Locked Tickets (Read-Only)",
+                Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(100, 116, 139),
+                Dock = DockStyle.Top,
+                Height = 30,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+
+            _gridLocked = DialogHelper.CreateCenteredGrid();
+            _gridLocked.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Id", HeaderText = "ID", FillWeight = 8 });
+            _gridLocked.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CustomerName", HeaderText = "Customer", FillWeight = 20 });
+            _gridLocked.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Type", HeaderText = "Type", FillWeight = 12 });
+            _gridLocked.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Message", HeaderText = "Message", FillWeight = 40 });
+            _gridLocked.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Status", HeaderText = "Status", FillWeight = 12 });
+            _gridLocked.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "LockLabel", HeaderText = "State", FillWeight = 8 });
+
+            pnlLocked.Controls.Add(_gridLocked);
+            pnlLocked.Controls.Add(lblLocked);
+
+            balancedLayout.Controls.Add(pnlOpen, 0, 0);
+            balancedLayout.Controls.Add(pnlLocked, 0, 1);
+
+            tlp.Controls.Add(balancedLayout, 0, 2);
+            Controls.Add(tlp);
+        }
+
+        public async Task ReloadAsync()
+        {
+            _allTickets = await _apiService.GetSupportTicketsNormalizedAsync();
+
+            var openList = _allTickets
+                .Where(t => !t.Status.Equals("Resolved", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(t => t.Id)
+                .ToList();
+
+            var lockedList = _allTickets
+                .Where(t => t.Status.Equals("Resolved", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(t => t.Id)
+                .ToList();
+
+            _gridOpen.DataSource = null;
+            _gridOpen.DataSource = openList;
+
+            _gridLocked.DataSource = null;
+            _gridLocked.DataSource = lockedList;
+        }
+
+        private async Task ShowTicketModalAsync(SupportTicketRowDto? existing)
+        {
+            var customers = await _apiService.GetCustomersListAsync();
+            using var modal = DialogHelper.CreateStandardModal(
+                existing == null ? "Log Customer Support" : $"Update Support Ticket #{existing.Id}",
+                440,
+                380);
+
+            var lblCust = new Label { Text = "Customer:", Location = new Point(20, 55), AutoSize = true };
+            var cmbCust = new ComboBox
+            {
+                Location = new Point(20, 77),
+                Width = 390,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                DisplayMember = "FullName",
+                ValueMember = "CustomerId",
+                DataSource = customers,
+                Enabled = existing == null
+            };
+            if (existing != null && existing.CustomerId > 0)
+                cmbCust.SelectedValue = existing.CustomerId;
+
+            var lblType = new Label { Text = "Type:", Location = new Point(20, 115), AutoSize = true };
+            var cmbType = new ComboBox { Location = new Point(20, 137), Width = 185, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbType.Items.AddRange(new object[] { "Inquiry", "Complaint", "Feedback" });
+            cmbType.SelectedItem = existing != null && cmbType.Items.Contains(existing.Type) ? existing.Type : "Inquiry";
+
+            var lblStatus = new Label { Text = "Status:", Location = new Point(225, 115), AutoSize = true };
+            var cmbStatus = new ComboBox { Location = new Point(225, 137), Width = 185, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbStatus.Items.AddRange(new object[] { "Pending", "Resolved" });
+            cmbStatus.SelectedItem = existing != null && cmbStatus.Items.Contains(existing.Status) ? existing.Status : "Pending";
+
+            var lblMsg = new Label { Text = "Message / Notes:", Location = new Point(20, 175), AutoSize = true };
+            var txtMsg = new TextBox
+            {
+                Location = new Point(20, 197),
+                Width = 390,
+                Height = 75,
+                Multiline = true,
+                Text = existing?.Message ?? string.Empty
+            };
+
+            var btnSave = DialogHelper.CreatePrimaryButton(
+                existing == null ? "Save Support Ticket" : "Update Ticket",
+                390,
+                40);
+            btnSave.Location = new Point(20, 285);
+
+            btnSave.Click += async (_, _) =>
+            {
+                if (string.IsNullOrWhiteSpace(txtMsg.Text))
+                {
+                    DialogHelper.ShowError("Please enter a support message.");
+                    return;
+                }
+
+                btnSave.Enabled = false;
+                try
+                {
+                    int customerId = cmbCust.SelectedValue is int id ? id : (existing?.CustomerId ?? 0);
+                    await _apiService.SaveSupportTicketNormalizedAsync(
+                        existing?.Id ?? 0,
+                        customerId,
+                        cmbType.Text,
+                        txtMsg.Text.Trim(),
+                        cmbStatus.Text);
+
+                    DialogHelper.ShowSuccess(cmbStatus.Text == "Resolved"
+                        ? "Ticket marked Resolved and moved to the Locked archive."
+                        : "Support ticket saved.");
+                    modal.DialogResult = DialogResult.OK;
+                    await ReloadAsync();
+                }
+                catch (Exception ex)
+                {
+                    DialogHelper.ShowError(ex.Message);
+                }
+                finally
+                {
+                    btnSave.Enabled = true;
+                }
+            };
+
+            modal.Controls.AddRange(new Control[] { lblCust, cmbCust, lblType, cmbType, lblStatus, cmbStatus, lblMsg, txtMsg, btnSave });
+            modal.ClientSize = new Size(modal.ClientSize.Width, btnSave.Bottom + 20);
+            modal.ShowDialog();
+        }
+    }
+}
+

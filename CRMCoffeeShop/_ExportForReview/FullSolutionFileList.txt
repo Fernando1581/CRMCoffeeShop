@@ -1,0 +1,6 @@
+﻿C:\Users\crisp\source\repos\CRMCoffeeShop\CRMCoffeeShop.csproj
+C:\Users\crisp\source\repos\CRMCoffeeShop\Form1.cs
+C:\Users\crisp\source\repos\CRMCoffeeShop\Form1.Designer.cs
+C:\Users\crisp\source\repos\CRMCoffeeShop\Program.cs
+C:\Users\crisp\source\repos\CRMCoffeeShop\Properties\Resources.Designer.cs
+C:\Users\crisp\source\repos\CRMCoffeeShop\Properties\Settings.Designer.cs

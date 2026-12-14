@@ -1,0 +1,901 @@
+============================================================
+FILE: ASPAPI\Controllers\AccountsController.cs
+============================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class AccountsController(IAccountService accountService) : ControllerBase
+{
+    [HttpGet("system/accounts")]
+    public async Task<IActionResult> GetAccounts()
+    {
+        try { return Ok(await accountService.GetAccountsAsync()); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+    }
+
+    [HttpPost("system/accounts")]
+    public async Task<IActionResult> CreateAccount([FromBody] AccountCreateRequest req)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return Ok(await accountService.CreateAccountAsync(req)); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPut("system/accounts/{id:int}")]
+    public async Task<IActionResult> UpdateAccount(int id, [FromBody] AccountUpdateRequest req)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await accountService.UpdateAccountAsync(id, req) is { } acc ? Ok(acc) : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("system/accounts/{id:int}/reset-password")]
+    public async Task<IActionResult> ResetPassword(int id, [FromBody] ResetPasswordRequest req)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try
+        {
+            return await accountService.ResetPasswordAsync(id, req)
+                ? Ok(new { message = "Password updated securely." })
+                : NotFound();
+        }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpDelete("system/accounts/{id:int}")]
+    public async Task<IActionResult> DeleteAccount(int id)
+    {
+        try { return await accountService.DeleteAccountAsync(id) ? Ok() : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+    }
+}
+
+============================================================
+FILE: ASPAPI\Controllers\AuthController.cs
+============================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class AuthController(IAuthService authService) : ControllerBase
+{
+    [HttpPost("auth/login")]
+    public async Task<IActionResult> Login([FromBody] LoginRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try
+        {
+            var session = await authService.LoginAsync(request);
+            return session is null
+                ? Unauthorized(new { message = "Invalid username or password." })
+                : Ok(session);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(403, new { message = ex.Message });
+        }
+    }
+}
+
+============================================================
+FILE: ASPAPI\Controllers\BiAnalyticsController.cs
+============================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Security;
+using CRMCoffeeShop.api.Services;
+using CRMCoffeeShop.domain.entities;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers
+{
+    [ApiController]
+    [RequireFeature(SubscriptionFeatureKeys.BiAnalytics)]
+    public class BiAnalyticsController : ControllerBase
+    {
+        private readonly IBiAnalyticsService _biService;
+
+        public BiAnalyticsController(IBiAnalyticsService biService)
+        {
+            _biService = biService;
+        }
+
+        [HttpGet("manager/bi/dashboard")]
+        public async Task<IActionResult> GetDashboard(
+            [FromQuery] DateTime? fromDate = null,
+            [FromQuery] DateTime? toDate = null,
+            [FromQuery] int? inactiveDays = null)
+        {
+            return Ok(await _biService.GetComprehensiveDashboardAsync(fromDate, toDate, inactiveDays));
+        }
+
+        [HttpPut("manager/bi/actions/{actionKey}/status")]
+        public async Task<IActionResult> UpdateActionStatus(string actionKey, [FromBody] UpdateBiActionStatusRequest request)
+        {
+            try
+            {
+                await _biService.UpdateActionStatusAsync(actionKey, request.Status);
+                return Ok(new { message = "Action status updated." });
+            }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+            catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+        }
+    }
+}
+
+============================================================
+FILE: ASPAPI\Controllers\BranchesController.cs
+============================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Security;
+using CRMCoffeeShop.api.Services;
+using CRMCoffeeShop.domain.entities;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+[RequireFeature(SubscriptionFeatureKeys.BranchManagement)]
+public class BranchesController(IBranchService branchService) : ControllerBase
+{
+    [HttpGet("system/branches")]
+    public async Task<IActionResult> GetAll() => Ok(await branchService.GetAllAsync());
+
+    [HttpPost("system/branches")]
+    public async Task<IActionResult> Save([FromBody] Company branch)
+    {
+        try { return Ok(await branchService.SaveAsync(branch)); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+}
+
+============================================================
+FILE: ASPAPI\Controllers\CustomersController.cs
+============================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class CustomersController(ICustomerService service) : ControllerBase
+{
+    [HttpGet("manager/customers")]
+    public async Task<IActionResult> GetAll([FromQuery] bool archived = false) =>
+        Ok(await service.GetAllAsync(archived));
+
+    [HttpPost("staff/customers")]
+    public async Task<IActionResult> Create([FromBody] CustomerRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return Ok(await service.CreateAsync(request)); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPut("manager/customers/{id:int}")]
+    public async Task<IActionResult> Update(int id, [FromBody] CustomerRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await service.UpdateAsync(id, request) is { } c ? Ok(c) : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpDelete("staff/customers/{id:int}")]
+    public async Task<IActionResult> Delete(int id)
+    {
+        try
+        {
+            return await service.DeleteCustomerAsync(id) ? Ok() : NotFound();
+        }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/customers/{id:int}/archive")]
+    public async Task<IActionResult> Archive(int id, [FromBody] ArchiveRequest request)
+    {
+        try { return await service.ArchiveAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/customers/{id:int}/restore")]
+    public async Task<IActionResult> Restore(int id, [FromBody] RestoreRequest request)
+    {
+        try { return await service.RestoreAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+}
+
+============================================================
+FILE: ASPAPI\Controllers\FunctionRoomsController.cs
+============================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Security;
+using CRMCoffeeShop.api.Services;
+using CRMCoffeeShop.domain.entities;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+[RequireFeature(SubscriptionFeatureKeys.FunctionRooms)]
+public class FunctionRoomsController(IFunctionRoomService roomService) : ControllerBase
+{
+    [HttpGet("admin/rooms")]
+    public async Task<IActionResult> GetAll() => Ok(await roomService.GetAllAsync());
+
+    [HttpPost("admin/rooms")]
+    public async Task<IActionResult> Save([FromBody] FunctionRoom room)
+    {
+        try { return Ok(await roomService.SaveAsync(room)); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+}
+
+============================================================
+FILE: ASPAPI\Controllers\PaymentsController.cs
+============================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class PaymentsController(IPaymentService service) : ControllerBase
+{
+    [HttpGet("manager/payments")]
+    public async Task<IActionResult> GetAll(
+        [FromQuery] string? search = null,
+        [FromQuery] string? method = null,
+        [FromQuery] DateTime? fromDate = null,
+        [FromQuery] DateTime? toDate = null)
+    {
+        return Ok(await service.GetAllAsync(search, method, fromDate, toDate));
+    }
+
+    [HttpGet("manager/payments/{id:int}")]
+    public async Task<IActionResult> GetById(int id)
+    {
+        var payment = await service.GetByIdAsync(id);
+        return payment is null ? NotFound() : Ok(payment);
+    }
+
+    [HttpGet("manager/payments/customer/{customerId:int}")]
+    public async Task<IActionResult> GetByCustomer(int customerId)
+    {
+        var history = await service.GetCustomerHistoryAsync(customerId);
+        return history is null ? NotFound() : Ok(history);
+    }
+
+    [HttpPut("manager/payments/{id:int}/correct")]
+    public async Task<IActionResult> Correct(int id, [FromBody] PaymentCorrectionRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try
+        {
+            var updated = await service.CorrectPaymentAsync(id, request);
+            return updated is null ? NotFound() : Ok(updated);
+        }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/payments/{id:int}/void")]
+    public async Task<IActionResult> Void(int id, [FromBody] PaymentVoidRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try
+        {
+            var voided = await service.VoidPaymentAsync(id, request);
+            return voided is null ? NotFound() : Ok(voided);
+        }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    // Permanent deletion is strictly disallowed for audit preservation
+    [HttpDelete("manager/payments/{id:int}")]
+    public IActionResult Delete(int id)
+    {
+        return StatusCode(405, new { message = "Payment records cannot be permanently deleted. Use Void with an audit reason instead." });
+    }
+}
+
+============================================================
+FILE: ASPAPI\Controllers\ProductsController.cs
+============================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class ProductsController(IProductService service) : ControllerBase
+{
+    [HttpGet("manager/products")]
+    public async Task<IActionResult> GetAll([FromQuery] bool archived = false) =>
+        Ok(await service.GetAllAsync(archived));
+
+    [HttpPost("manager/products")]
+    public async Task<IActionResult> Create([FromBody] ProductRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return Ok(await service.CreateAsync(request)); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPut("manager/products/{id:int}")]
+    public async Task<IActionResult> Update(int id, [FromBody] ProductRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await service.UpdateAsync(id, request) is { } p ? Ok(p) : NotFound(); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/products/{id:int}/archive")]
+    public async Task<IActionResult> Archive(int id, [FromBody] ArchiveRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await service.ArchiveAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/products/{id:int}/restore")]
+    public async Task<IActionResult> Restore(int id, [FromBody] RestoreRequest request)
+    {
+        try { return await service.RestoreAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+}
+
+============================================================
+FILE: ASPAPI\Controllers\PurchasesController.cs
+============================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class PurchasesController(IPurchaseService service) : ControllerBase
+{
+    [HttpGet("manager/purchases")]
+    public async Task<IActionResult> GetAll([FromQuery] bool archived = false) =>
+        Ok(await service.GetAllAsync(archived));
+
+    [HttpGet("manager/purchases/{id:int}")]
+    public async Task<IActionResult> GetById(int id) =>
+        await service.GetAsync(id) is { } p ? Ok(p) : NotFound();
+
+    [HttpPost("staff/purchases")]
+    public async Task<IActionResult> Create([FromBody] PurchaseRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return Ok(await service.CreateAsync(request)); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPut("manager/purchases/{id:int}")]
+    public async Task<IActionResult> Update(int id, [FromBody] PurchaseRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await service.UpdateAsync(id, request) is { } p ? Ok(p) : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/purchases/{id:int}/archive")]
+    public async Task<IActionResult> Archive(int id, [FromBody] ArchiveRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await service.ArchiveAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/purchases/{id:int}/restore")]
+    public async Task<IActionResult> Restore(int id, [FromBody] RestoreRequest request)
+    {
+        try { return await service.RestoreAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+}
+
+============================================================
+FILE: ASPAPI\Controllers\ReportsController.cs
+============================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Security;
+using CRMCoffeeShop.api.Services;
+using CRMCoffeeShop.domain.entities;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers
+{
+    [ApiController]
+    [RequireFeature(SubscriptionFeatureKeys.AdvancedReports)]
+    public class ReportsController : ControllerBase
+    {
+        private readonly IReportsService _reportsService;
+
+        public ReportsController(IReportsService reportsService)
+        {
+            _reportsService = reportsService;
+        }
+
+        [HttpGet("manager/reports/data")]
+        public async Task<IActionResult> GetStructuredReport(
+            [FromQuery] string type = "Customer Activity Report",
+            [FromQuery] DateTime? fromDate = null,
+            [FromQuery] DateTime? toDate = null)
+        {
+            return Ok(await _reportsService.GenerateReportAsync(type, fromDate, toDate));
+        }
+    }
+}
+
+============================================================
+FILE: ASPAPI\Controllers\RetentionController.cs
+============================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers
+{
+    [ApiController]
+    public class RetentionController : ControllerBase
+    {
+        private readonly IRetentionService _retentionService;
+
+        public RetentionController(IRetentionService retentionService)
+        {
+            _retentionService = retentionService;
+        }
+
+        [HttpGet("manager/retention/rewards")]
+        public async Task<IActionResult> GetRewards() => Ok(await _retentionService.GetRewardsAsync());
+
+        [HttpPost("manager/retention/rewards")]
+        public async Task<IActionResult> CreateReward([FromBody] LoyaltyRewardRequest request)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            try { return Ok(await _retentionService.SaveRewardAsync(request)); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+            catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+        }
+
+        [HttpPut("manager/retention/rewards/{id:int}")]
+        public async Task<IActionResult> UpdateReward(int id, [FromBody] LoyaltyRewardRequest request)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            try { return Ok(await _retentionService.SaveRewardAsync(request, id)); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+            catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+        }
+
+        [HttpPost("manager/retention/rewards/redeem")]
+        public async Task<IActionResult> RedeemReward([FromBody] RedeemRewardRequest request)
+        {
+            try { return Ok(await _retentionService.RedeemRewardAsync(request)); }
+            catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+        }
+
+        [HttpGet("manager/retention/redemptions")]
+        public async Task<IActionResult> GetRedemptions() => Ok(await _retentionService.GetRedemptionHistoryAsync());
+
+        [HttpGet("manager/retention/promotions")]
+        public async Task<IActionResult> GetPromotions() => Ok(await _retentionService.GetSegmentPromotionsAsync());
+
+        [HttpPost("manager/retention/promotions")]
+        public async Task<IActionResult> CreatePromotion([FromBody] SegmentPromotionRequest request)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            try { return Ok(await _retentionService.CreateSegmentPromotionAsync(request)); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+            catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+        }
+
+        [HttpGet("manager/retention/inactive-customers")]
+        public async Task<IActionResult> GetInactiveCustomers() => Ok(await _retentionService.GetInactiveCustomersAsync());
+
+        [HttpPost("manager/retention/reengagement")]
+        public async Task<IActionResult> CreateReengagement([FromBody] SegmentPromotionRequest request)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            try { return Ok(await _retentionService.CreateReengagementCampaignAsync(request)); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+            catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+        }
+    }
+}
+
+============================================================
+FILE: ASPAPI\Controllers\SubscriptionsController.cs
+============================================================
+using System;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using CRMCoffeeShop.domain.entities;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+public class ClientAuditLogRequest
+{
+    public string EntityType { get; set; } = string.Empty;
+    public int EntityId { get; set; }
+    public string EntityName { get; set; } = string.Empty;
+    public string Action { get; set; } = string.Empty;
+    public string Reason { get; set; } = string.Empty;
+}
+
+[ApiController]
+public class SubscriptionsController(
+    ISubscriptionService subscriptionService,
+    ITenantContextProvider tenantProvider,
+    IServiceProvider serviceProvider) : ControllerBase
+{
+    [HttpGet("auth/subscription")]
+    public async Task<IActionResult> GetMySubscription()
+    {
+        if (tenantProvider.CurrentRole == "Super Admin")
+        {
+            return Ok(new TenantSubscriptionDto
+            {
+                TenantCode = "ALL",
+                TenantName = "Platform Super Admin",
+                PlanCode = "PLATFORM",
+                PlanName = "Platform Owner",
+                Status = "Active",
+                EffectiveStatus = "Active",
+                IsValid = true,
+                StartDate = DateTime.UtcNow.AddYears(-1),
+                EndDate = DateTime.UtcNow.AddYears(10)
+            });
+        }
+
+        return Ok(await subscriptionService.GetTenantSubscriptionAsync(tenantProvider.CurrentTenant));
+    }
+
+    [HttpGet("system/subscriptions/features")]
+    public IActionResult GetFeatureCatalog() => Ok(subscriptionService.GetFeatureCatalog());
+
+    [HttpGet("system/subscriptions/plans")]
+    public async Task<IActionResult> GetPlans() => Ok(await subscriptionService.GetPlansAsync());
+
+    [HttpPost("system/subscriptions/plans")]
+    public async Task<IActionResult> CreatePlan([FromBody] SubscriptionPlanSaveRequest req)
+    {
+        try { return Ok(await subscriptionService.SavePlanAsync(req)); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.InnerException?.Message ?? ex.Message }); }
+    }
+
+    [HttpPut("system/subscriptions/plans/{id:int}")]
+    public async Task<IActionResult> UpdatePlan(int id, [FromBody] SubscriptionPlanSaveRequest req)
+    {
+        try { return Ok(await subscriptionService.SavePlanAsync(req, id)); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.InnerException?.Message ?? ex.Message }); }
+    }
+
+    [HttpGet("system/subscriptions/tenants")]
+    public async Task<IActionResult> GetTenantSubscriptions()
+    {
+        try { return Ok(await subscriptionService.GetAllTenantSubscriptionsAsync()); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+    }
+
+    [HttpPost("system/subscriptions/tenants")]
+    public async Task<IActionResult> AssignTenantSubscription([FromBody] AssignTenantSubscriptionRequest req)
+    {
+        try { return Ok(await subscriptionService.AssignTenantSubscriptionAsync(req)); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.InnerException?.Message ?? ex.Message }); }
+    }
+
+    [HttpPost("audit/log")]
+    public async Task<IActionResult> LogTenantAudit([FromBody] ClientAuditLogRequest req)
+    {
+        try
+        {
+            var tenantCode = tenantProvider.CurrentTenant;
+            var actor = string.IsNullOrWhiteSpace(tenantProvider.CurrentActor) ? "Manager" : tenantProvider.CurrentActor;
+            var role = string.IsNullOrWhiteSpace(tenantProvider.CurrentRole) ? "Manager" : tenantProvider.CurrentRole;
+
+            var entry = new AuditLog
+            {
+                TenantCode = tenantCode,
+                EntityType = string.IsNullOrWhiteSpace(req.EntityType) ? "Promotion" : req.EntityType.Trim(),
+                EntityId = req.EntityId,
+                EntityName = req.EntityName?.Trim() ?? string.Empty,
+                Action = string.IsNullOrWhiteSpace(req.Action) ? "Dispatched" : req.Action.Trim(),
+                Reason = req.Reason?.Trim() ?? string.Empty,
+                PerformedBy = actor,
+                ActorRole = role,
+                PerformedAt = DateTime.UtcNow
+            };
+
+            using var tenantDb = CreateTenantDbContext(tenantCode);
+            if (tenantDb != null)
+            {
+                tenantDb.AuditLogs.Add(entry);
+                await tenantDb.SaveChangesAsync();
+            }
+
+            return Ok(new { message = "Audit logged." });
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { message = ex.InnerException?.Message ?? ex.Message });
+        }
+    }
+
+    private TenantCrmDbContext? CreateTenantDbContext(string tenantCode)
+    {
+        var existing = serviceProvider.GetService<TenantCrmDbContext>();
+        if (existing != null)
+            return existing;
+
+        var config = serviceProvider.GetService<IConfiguration>();
+        string? connStr = config?
+            .GetSection("ConnectionStrings")
+            .GetChildren()
+            .FirstOrDefault(c => c.Key.Equals(tenantCode, StringComparison.OrdinalIgnoreCase))
+            ?.Value;
+
+        if (string.IsNullOrWhiteSpace(connStr))
+        {
+            var masterDb = serviceProvider.GetService<MasterCrmDBContext>();
+            var masterConn = masterDb?.Database.GetConnectionString();
+            if (!string.IsNullOrWhiteSpace(masterConn) &&
+                masterConn.Contains("Master", StringComparison.OrdinalIgnoreCase))
+            {
+                connStr = Regex.Replace(masterConn, "Master", tenantCode, RegexOptions.IgnoreCase);
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(connStr))
+            return null;
+
+        var options = new DbContextOptionsBuilder<TenantCrmDbContext>()
+            .UseSqlServer(connStr)
+            .Options;
+
+        return new TenantCrmDbContext(options);
+    }
+}
+
+============================================================
+FILE: ASPAPI\Controllers\SupportTicketsController.cs
+============================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class SupportTicketsController(ISupportTicketService service) : ControllerBase
+{
+    [HttpGet("manager/customer-support")]
+    public async Task<IActionResult> GetAll([FromQuery] bool archived = false) =>
+        Ok(await service.GetAllAsync(archived));
+
+    [HttpPost("manager/customer-support")]
+    public async Task<IActionResult> Create([FromBody] SupportTicketRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return Ok(await service.CreateAsync(request)); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPut("manager/customer-support/{id:int}")]
+    public async Task<IActionResult> Update(int id, [FromBody] SupportTicketRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await service.UpdateAsync(id, request) is { } t ? Ok(t) : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPut("manager/customer-support/{id:int}/resolve")]
+    public async Task<IActionResult> Resolve(int id)
+    {
+        try { return await service.ResolveAsync(id) is { } t ? Ok(t) : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/customer-support/{id:int}/archive")]
+    public async Task<IActionResult> Archive(int id, [FromBody] ArchiveRequest request)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        try { return await service.ArchiveAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("manager/customer-support/{id:int}/restore")]
+    public async Task<IActionResult> Restore(int id, [FromBody] RestoreRequest request)
+    {
+        try { return await service.RestoreAsync(id, request.Reason) ? Ok() : NotFound(); }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+}
+
+============================================================
+FILE: ASPAPI\Controllers\SyncController.cs
+============================================================
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Security;
+using CRMCoffeeShop.api.Services;
+using CRMCoffeeShop.domain.entities;
+using CRMCoffeeShop.infrastructure.data;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+[Route("system/sync")]
+public class SyncController : ControllerBase
+{
+    private readonly ICloudSyncService _syncService;
+    private readonly ITenantContextProvider _tenantProvider;
+
+    public SyncController(ICloudSyncService syncService, ITenantContextProvider tenantProvider)
+    {
+        _syncService = syncService;
+        _tenantProvider = tenantProvider;
+    }
+
+    [HttpGet("status")]
+    public async Task<ActionResult<SyncStatusDto>> GetStatus([FromQuery] string? tenantCode = null)
+    {
+        try
+        {
+            if (CloudBackupBackgroundService.LastAutoBackupStatus.LastSyncTime.HasValue)
+                return Ok(CloudBackupBackgroundService.LastAutoBackupStatus);
+
+            var status = await _syncService.GetSyncStatusAsync(tenantCode);
+            return Ok(status);
+        }
+        catch (Exception ex)
+        {
+            return Ok(new SyncStatusDto
+            {
+                TenantCode = tenantCode ?? "TenantA",
+                IsCloudReachable = false,
+                Message = $"Sync status check failed: {ex.Message}"
+            });
+        }
+    }
+
+    [HttpPost("run")]
+    [RequireFeature(SubscriptionFeatureKeys.CloudSync)]
+    public async Task<ActionResult<SyncStatusDto>> RunSync([FromQuery] string? tenantCode = null)
+    {
+        try
+        {
+            var result = (_tenantProvider.CurrentRole == "Super Admin" && string.IsNullOrWhiteSpace(tenantCode))
+                ? await _syncService.SyncFullSystemToCloudAsync()
+                : await _syncService.SyncTenantToCloudAsync(tenantCode);
+
+            CloudBackupBackgroundService.LastAutoBackupStatus = result;
+            return Ok(result);
+        }
+        catch (Exception ex)
+        {
+            return Ok(new SyncStatusDto
+            {
+                TenantCode = tenantCode ?? "ALL",
+                IsCloudReachable = false,
+                Message = $"Cloud sync error: {ex.Message}"
+            });
+        }
+    }
+
+    [HttpPost("run-all")]
+    [RequireFeature(SubscriptionFeatureKeys.CloudSync)]
+    public async Task<ActionResult<List<SyncStatusDto>>> RunSyncAll()
+    {
+        try
+        {
+            var results = await _syncService.SyncAllTenantsToCloudAsync();
+            return Ok(results);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(403, new { message = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { message = $"Global cloud sync error: {ex.Message}" });
+        }
+    }
+}
+
+============================================================
+FILE: ASPAPI\Controllers\SystemSettingsController.cs
+============================================================
+using System;
+using System.Threading.Tasks;
+using CRMCoffeeShop.api.Services;
+using CRMCoffeeShop.domain.entities;
+using Microsoft.AspNetCore.Mvc;
+
+namespace CRMCoffeeShop.api.Controllers;
+
+[ApiController]
+public class SystemSettingsController(ISystemSettingsService settingsService) : ControllerBase
+{
+    [HttpGet("system/settings")]
+    public async Task<IActionResult> GetAll() => Ok(await settingsService.GetAllAsync());
+
+    [HttpPost("system/settings")]
+    public async Task<IActionResult> Save([FromBody] SystemSetting setting)
+    {
+        try
+        {
+            var updated = await settingsService.UpdateValueAsync(setting.SystemSettingId, setting.SettingValue);
+            return updated is null ? NotFound() : Ok(updated);
+        }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+}
+

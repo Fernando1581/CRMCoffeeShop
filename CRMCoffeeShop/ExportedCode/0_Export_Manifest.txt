@@ -1,0 +1,8 @@
+﻿[599 bytes] CRMCoffeeShop.csproj
+[394 bytes] Form1.cs
+[1243 bytes] Form1.Designer.cs
+[5817 bytes] Form1.resx
+[545 bytes] Program.cs
+[2856 bytes] Properties\Resources.Designer.cs
+[5612 bytes] Properties\Resources.resx
+[1100 bytes] Properties\Settings.Designer.cs

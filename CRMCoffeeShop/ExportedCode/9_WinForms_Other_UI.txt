@@ -1,0 +1,1527 @@
+============================================================
+FILE: ManagerUI\UI\LoginForm.cs
+============================================================
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+using ManagerUI.Services;
+using ManagerUI.UI.Admin;
+using ManagerUI.UI.Manager;
+using ManagerUI.UI.Shared;
+using ManagerUI.UI.Staff;
+using ManagerUI.UI.SuperAdmin;
+
+namespace ManagerUI.UI
+{
+    public class LoginForm : Form
+    {
+        public LoginForm()
+        {
+            Text = "Kopi & Co - CRM Login";
+            AutoScaleMode = AutoScaleMode.None;
+            ClientSize = new Size(440, 390);
+            MinimumSize = new Size(456, 429);
+            StartPosition = FormStartPosition.CenterScreen;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = true;
+            BackColor = DialogHelper.BgColor;
+            Font = new Font("Segoe UI", 10f);
+
+            var lblTitle = new Label
+            {
+                Text = "Kopi & Co CRM",
+                Font = new Font("Segoe UI", 22f, FontStyle.Bold),
+                ForeColor = DialogHelper.HeaderColor,
+                Location = new Point(20, 28),
+                Size = new Size(400, 42),
+                TextAlign = ContentAlignment.MiddleCenter,
+                UseMnemonic = false
+            };
+
+            var lblSub = new Label
+            {
+                Text = "Sign in with your assigned account credentials",
+                Font = new Font("Segoe UI", 9.5f),
+                ForeColor = Color.DimGray,
+                Location = new Point(20, 74),
+                Size = new Size(400, 24),
+                TextAlign = ContentAlignment.MiddleCenter,
+                UseMnemonic = false
+            };
+
+            var lblUser = new Label { Text = "Username:", Location = new Point(45, 118), AutoSize = true };
+            var txtUser = new TextBox { Location = new Point(45, 142), Width = 350, Font = new Font("Segoe UI", 10.5f) };
+            var lblPass = new Label { Text = "Password:", Location = new Point(45, 190), AutoSize = true };
+            var txtPass = new TextBox { Location = new Point(45, 214), Width = 350, Font = new Font("Segoe UI", 10.5f), UseSystemPasswordChar = true };
+
+            var btnLogin = DialogHelper.CreatePrimaryButton("Sign In", 350, 44);
+            btnLogin.Location = new Point(45, 275);
+            btnLogin.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+
+            btnLogin.Click += async (_, _) =>
+            {
+                if (string.IsNullOrWhiteSpace(txtUser.Text) || string.IsNullOrWhiteSpace(txtPass.Text))
+                {
+                    DialogHelper.ShowError("Please enter both username and password.");
+                    return;
+                }
+
+                btnLogin.Enabled = false;
+                btnLogin.Text = "Signing In...";
+                var (session, error) = await ApiService.LoginWithDiagnosticsAsync(txtUser.Text.Trim(), txtPass.Text);
+                btnLogin.Text = "Sign In";
+                btnLogin.Enabled = true;
+
+                if (session is null)
+                {
+                    DialogHelper.ShowError(error ?? "Login failed.");
+                    return;
+                }
+
+                var api = new ApiService(session.Token, session.TenantCode ?? "TenantA", session.Username, session.Role);
+
+                Hide();
+                Form dashboard = session.Role switch
+                {
+                    "Super Admin" => new SuperAdminForm(api),
+                    "Admin" => new AdminForm(api),
+                    "Manager" => new ManagerForm(api),
+                    _ => new StaffForm(api)
+                };
+                dashboard.FormClosed += (_, _) =>
+                {
+                    txtPass.Clear();
+                    Show();
+                    txtUser.Focus();
+                };
+                dashboard.Show();
+            };
+
+            AcceptButton = btnLogin;
+            Controls.AddRange(new Control[] { lblTitle, lblSub, lblUser, txtUser, lblPass, txtPass, btnLogin });
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\UI\Shared\AuditLogsViewControl.cs
+============================================================
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using ManagerUI.Services;
+
+namespace ManagerUI.UI.Shared
+{
+    public class AuditLogsViewControl : UserControl
+    {
+        private readonly ApiService _apiService;
+        private readonly DataGridView _gridLogs;
+
+        public AuditLogsViewControl(ApiService apiService, string title)
+        {
+            _apiService = apiService;
+            Dock = DockStyle.Fill;
+            BackColor = DialogHelper.BgColor;
+
+            var tlp = DialogHelper.CreatePageLayout(title, out _);
+            _gridLogs = DialogHelper.CreateCenteredGrid();
+            _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CustomerSupportId", HeaderText = "ID", FillWeight = 10 });
+            _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CustomerName", HeaderText = "Customer", FillWeight = 24 });
+            _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Type", HeaderText = "Type", FillWeight = 16 });
+            _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Message", HeaderText = "Details", FillWeight = 36 });
+            _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Status", HeaderText = "Status", FillWeight = 14 });
+
+            tlp.Controls.Add(_gridLogs, 0, 2);
+            Controls.Add(tlp);
+        }
+
+        public async Task ReloadAsync()
+        {
+            var dash = await _apiService.GetComprehensiveBiDashboardAsync();
+            _gridLogs.DataSource = dash.SupportRecords;
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\UI\Shared\CustomerPaymentHistoryModal.cs
+============================================================
+using System;
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using ManagerUI.Services;
+
+namespace ManagerUI.UI.Shared
+{
+    public static class CustomerPaymentHistoryModal
+    {
+        public static async Task ShowAsync(ApiService apiService, int customerId, string customerNameFallback)
+        {
+            var history = await apiService.GetCustomerPaymentHistoryAsync(customerId);
+            if (history is null)
+            {
+                DialogHelper.ShowError("Unable to load payment history for this customer.");
+                return;
+            }
+
+            using var modal = DialogHelper.CreateStandardModal(
+                $"Payment History — {history.CustomerName}",
+                780,
+                500);
+
+            var pnlSummary = new Panel
+            {
+                Location = new Point(20, 58),
+                Size = new Size(740, 64),
+                BackColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle
+            };
+
+            var lblCustomerInfo = new Label
+            {
+                Text = $"{history.CustomerName} ({history.EmailAddress})",
+                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
+                ForeColor = DialogHelper.TextColor,
+                Location = new Point(14, 10),
+                AutoSize = true
+            };
+
+            var lblStats = new Label
+            {
+                Text = $"Total Amount Paid: {history.TotalAmountPaid:C2}   |   Completed Payments: {history.CompletedPaymentCount}   |   Total Records: {history.Payments.Count}",
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                ForeColor = DialogHelper.SuccessColor,
+                Location = new Point(14, 35),
+                AutoSize = true
+            };
+
+            pnlSummary.Controls.AddRange(new Control[] { lblCustomerInfo, lblStats });
+
+            var grid = DialogHelper.CreateCenteredGrid();
+            grid.Dock = DockStyle.None;
+            grid.Location = new Point(20, 134);
+            grid.Size = new Size(740, 295);
+
+            grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "TransactionId", HeaderText = "Transaction ID", FillWeight = 24 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "PurchaseId", HeaderText = "Purchase #", FillWeight = 11 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "PaymentMethod", HeaderText = "Method", FillWeight = 13 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "AmountPaid", HeaderText = "Amount Paid", FillWeight = 15, DefaultCellStyle = new DataGridViewCellStyle { Format = "C2" } });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "PaymentDate", HeaderText = "Payment Date", FillWeight = 21, DefaultCellStyle = new DataGridViewCellStyle { Format = "g" } });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Status", HeaderText = "Status", FillWeight = 16 });
+
+            grid.DataSource = history.Payments;
+
+            var btnClose = DialogHelper.CreatePrimaryButton("Close", 120, 36);
+            btnClose.Location = new Point(640, 442);
+            btnClose.Click += (_, _) => modal.DialogResult = DialogResult.OK;
+
+            modal.Controls.AddRange(new Control[] { pnlSummary, grid, btnClose });
+            modal.AcceptButton = btnClose;
+            modal.CancelButton = btnClose;
+            DialogHelper.FitModalHeightToContent(modal);
+            modal.ShowDialog();
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\UI\Shared\CustomersViewControl.cs
+============================================================
+using System;
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using CRMCoffeeShop.domain.entities;
+using ManagerUI.Services;
+
+namespace ManagerUI.UI.Shared
+{
+    public class CustomersViewControl : UserControl
+    {
+        private readonly ApiService _apiService;
+        private readonly DataGridView _gridCustomers;
+        public event Func<Task>? DataChanged;
+
+        public CustomersViewControl(ApiService apiService)
+        {
+            _apiService = apiService;
+            Dock = DockStyle.Fill;
+            BackColor = DialogHelper.BgColor;
+
+            var tlp = DialogHelper.CreatePageLayout("Customer Records", out var toolbar);
+            var btnAdd = DialogHelper.CreatePrimaryButton("➕ Register Customer", 190, 38);
+            btnAdd.Dock = DockStyle.Right;
+            btnAdd.Click += (_, _) => ShowCustomerModal(null);
+            toolbar.Controls.Add(btnAdd);
+
+            _gridCustomers = DialogHelper.CreateCenteredGrid();
+            _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CustomerId", HeaderText = "ID", FillWeight = 7 });
+            _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "FullName", HeaderText = "Full Name", FillWeight = 26 });
+            _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "EmailAddress", HeaderText = "Email", FillWeight = 26 });
+            _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "LoyaltyPoints", HeaderText = "Loyalty Pts", FillWeight = 12 });
+            _gridCustomers.Columns.Add(new DataGridViewButtonColumn { Name = "colPayments", HeaderText = "Payments", Text = "💳 History", UseColumnTextForButtonValue = true, FillWeight = 13 });
+            _gridCustomers.Columns.Add(new DataGridViewButtonColumn { Name = "colEdit", HeaderText = "Edit", Text = "✏️", UseColumnTextForButtonValue = true, FillWeight = 8 });
+            _gridCustomers.Columns.Add(new DataGridViewButtonColumn { Name = "colArchive", HeaderText = "Archive", Text = "🗑", UseColumnTextForButtonValue = true, FillWeight = 8, DefaultCellStyle = new DataGridViewCellStyle { ForeColor = Color.Red } });
+
+            _gridCustomers.CellContentClick += async (_, e) =>
+            {
+                if (e.RowIndex < 0 || e.RowIndex >= _gridCustomers.Rows.Count) return;
+                if (_gridCustomers.Rows[e.RowIndex].DataBoundItem is not Customer cust) return;
+
+                string colName = _gridCustomers.Columns[e.ColumnIndex].Name;
+                if (colName == "colPayments")
+                {
+                    await CustomerPaymentHistoryModal.ShowAsync(_apiService, cust.CustomerId, cust.FullName);
+                }
+                else if (colName == "colEdit")
+                {
+                    ShowCustomerModal(cust);
+                }
+                else if (colName == "colArchive")
+                {
+                    string? reason = DialogHelper.ShowArchiveReasonPrompt("Customer", cust.FullName);
+                    if (string.IsNullOrWhiteSpace(reason)) return;
+                    var (success, error) = await _apiService.ArchiveCustomerWithDetailsAsync(cust.CustomerId, reason);
+                    if (success)
+                    {
+                        DialogHelper.ShowSuccess("Customer archived successfully.");
+                        await ReloadAsync();
+                        if (DataChanged != null) await DataChanged();
+                    }
+                    else
+                    {
+                        DialogHelper.ShowError(error ?? "Failed to archive customer.");
+                    }
+                }
+            };
+
+            tlp.Controls.Add(_gridCustomers, 0, 2);
+            Controls.Add(tlp);
+        }
+
+        public async Task ReloadAsync()
+        {
+            _gridCustomers.DataSource = await _apiService.GetCustomersAsync();
+        }
+
+        private void ShowCustomerModal(Customer? existing)
+        {
+            bool isEdit = existing != null;
+            using var modal = DialogHelper.CreateStandardModal(isEdit ? "Edit Customer Details" : "Register New Customer", 420, 370);
+
+            var lblFirst = new Label { Text = "First Name *:", Location = new Point(20, 60), AutoSize = true };
+            var txtFirst = new TextBox { Location = new Point(20, 82), Width = 380, Text = existing?.FirstName ?? "" };
+            var lblMid = new Label { Text = "Middle Name:", Location = new Point(20, 115), AutoSize = true };
+            var txtMid = new TextBox { Location = new Point(20, 137), Width = 380, Text = existing?.MiddleName ?? "" };
+            var lblLast = new Label { Text = "Last Name *:", Location = new Point(20, 170), AutoSize = true };
+            var txtLast = new TextBox { Location = new Point(20, 192), Width = 380, Text = existing?.LastName ?? "" };
+            var lblEmail = new Label { Text = "Email Address *:", Location = new Point(20, 225), AutoSize = true };
+            var txtEmail = new TextBox { Location = new Point(20, 247), Width = 380, Text = existing?.EmailAddress ?? "" };
+
+            var btnSave = DialogHelper.CreatePrimaryButton(isEdit ? "Save Changes" : "Save Customer", 380, 40);
+            btnSave.Location = new Point(20, 300);
+            btnSave.Click += async (_, _) =>
+            {
+                if (string.IsNullOrWhiteSpace(txtFirst.Text) || string.IsNullOrWhiteSpace(txtLast.Text) || string.IsNullOrWhiteSpace(txtEmail.Text))
+                {
+                    DialogHelper.ShowError("Please fill in all required fields.");
+                    return;
+                }
+                if (!txtEmail.Text.Contains('@'))
+                {
+                    DialogHelper.ShowError("Please enter a valid email address.");
+                    return;
+                }
+
+                btnSave.Enabled = false;
+                var cust = new Customer
+                {
+                    CustomerId = existing?.CustomerId ?? 0,
+                    FirstName = txtFirst.Text.Trim(),
+                    MiddleName = txtMid.Text.Trim(),
+                    LastName = txtLast.Text.Trim(),
+                    EmailAddress = txtEmail.Text.Trim()
+                };
+
+                var (success, error) = isEdit
+                    ? await _apiService.UpdateCustomerWithDetailsAsync(cust)
+                    : await _apiService.AddCustomerWithDetailsAsync(cust);
+                btnSave.Enabled = true;
+
+                if (success)
+                {
+                    DialogHelper.ShowSuccess(isEdit ? "Customer details successfully updated." : "Customer successfully added.");
+                    modal.DialogResult = DialogResult.OK;
+                    await ReloadAsync();
+                    if (DataChanged != null) await DataChanged();
+                }
+                else
+                {
+                    DialogHelper.ShowError(error ?? "Failed to save customer.");
+                }
+            };
+
+            modal.Controls.AddRange(new Control[] { lblFirst, txtFirst, lblMid, txtMid, lblLast, txtLast, lblEmail, txtEmail, btnSave });
+            DialogHelper.FitModalHeightToContent(modal);
+            modal.ShowDialog();
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\UI\Shared\DialogHelper.cs
+============================================================
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace ManagerUI.UI.Shared
+{
+    public static class DialogHelper
+    {
+        public static readonly Color BgColor = Color.FromArgb(245, 247, 250);
+        public static readonly Color HeaderColor = Color.FromArgb(92, 58, 33);
+        public static readonly Color PrimaryColor = Color.FromArgb(245, 158, 11);
+        public static readonly Color DangerColor = Color.FromArgb(220, 38, 38);
+        public static readonly Color SuccessColor = Color.FromArgb(22, 163, 74);
+        public static readonly Color TextColor = Color.FromArgb(30, 41, 59);
+        public static readonly Color TextMuted = Color.FromArgb(100, 116, 139);
+        public static readonly Color SidebarTextColor = Color.FromArgb(245, 235, 225);
+        public static readonly Font TitleFont = new Font("Segoe UI", 12f, FontStyle.Bold);
+        public static readonly Font BodyFont = new Font("Segoe UI", 10f);
+        public static readonly Font ButtonFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+
+        public static readonly Size StandardWindowSize = new Size(1250, 820);
+
+        public static void ApplyStandardWindowSize(Form form)
+        {
+            form.AutoScaleMode = AutoScaleMode.None;
+            form.Size = StandardWindowSize;
+            form.MinimumSize = new Size(1100, 720);
+            form.StartPosition = FormStartPosition.CenterScreen;
+        }
+
+        public static TableLayoutPanel CreatePageLayout(string title, out Panel toolbar, int toolbarHeight = 48)
+        {
+            var tlp = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3,
+                Padding = new Padding(30, 20, 30, 30)
+            };
+            tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 55));
+            tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, toolbarHeight));
+            tlp.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            tlp.Controls.Add(new Label
+            {
+                Text = title,
+                Font = new Font("Segoe UI", 22f, FontStyle.Bold),
+                ForeColor = TextColor,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            }, 0, 0);
+            toolbar = new Panel { Dock = DockStyle.Fill };
+            tlp.Controls.Add(toolbar, 0, 1);
+            return tlp;
+        }
+
+        public static Button CreateSidebarButton(Panel parent, string text, int yPos, Color sidebarColor, Color accentColor, EventHandler clickEvent, int height = 46)
+        {
+            var btn = new Button
+            {
+                Text = text,
+                Location = new Point(0, yPos),
+                Size = new Size(250, height),
+                FlatStyle = FlatStyle.Flat,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(26, 0, 0, 0),
+                Font = new Font("Segoe UI", 10.5f),
+                ForeColor = SidebarTextColor,
+                BackColor = sidebarColor,
+                Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderSize = 0;
+            btn.Click += (s, e) =>
+            {
+                ActivateSidebarButton(parent, btn, sidebarColor, accentColor);
+                clickEvent(s, e);
+            };
+            parent.Controls.Add(btn);
+            return btn;
+        }
+
+        public static void ActivateSidebarButton(Panel sidebar, Button activeButton, Color sidebarColor, Color accentColor)
+        {
+            foreach (Control c in sidebar.Controls)
+            {
+                if (c is Button b && b.Dock == DockStyle.None)
+                {
+                    b.BackColor = sidebarColor;
+                    b.ForeColor = SidebarTextColor;
+                    b.Font = new Font("Segoe UI", 10.5f, FontStyle.Regular);
+                }
+            }
+            activeButton.BackColor = accentColor;
+            activeButton.ForeColor = Color.White;
+            activeButton.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        }
+
+        public static DataGridView CreateCenteredGrid()
+        {
+            var grid = new DataGridView
+            {
+                Dock = DockStyle.Fill,
+                BackgroundColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle,
+                ReadOnly = true,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                AllowUserToResizeRows = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                RowHeadersVisible = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                MultiSelect = false,
+                RowTemplate = { Height = 36 },
+                ColumnHeadersHeight = 40,
+                ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
+                AutoGenerateColumns = false,
+                GridColor = Color.FromArgb(226, 232, 240)
+            };
+
+            grid.EnableHeadersVisualStyles = false;
+            grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(241, 245, 249);
+            grid.ColumnHeadersDefaultCellStyle.ForeColor = TextColor;
+            grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            grid.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(241, 245, 249);
+            grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = TextColor;
+
+            grid.DefaultCellStyle.Font = new Font("Segoe UI", 9.5f);
+            grid.DefaultCellStyle.ForeColor = TextColor;
+            grid.DefaultCellStyle.BackColor = Color.White;
+            grid.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(241, 245, 249);
+            grid.DefaultCellStyle.SelectionForeColor = TextColor;
+            grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(250, 251, 252);
+            grid.AlternatingRowsDefaultCellStyle.SelectionBackColor = Color.FromArgb(241, 245, 249);
+            grid.AlternatingRowsDefaultCellStyle.SelectionForeColor = TextColor;
+
+            grid.DataBindingComplete += (_, _) =>
+            {
+                foreach (DataGridViewColumn col in grid.Columns)
+                {
+                    col.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
+                    col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+                }
+                grid.ClearSelection();
+            };
+
+            return grid;
+        }
+
+        public static Form CreateStandardModal(string title, int width, int initialHeight = 220)
+        {
+            var modal = new Form
+            {
+                Text = title,
+                AutoScaleMode = AutoScaleMode.None,
+                ClientSize = new Size(width, initialHeight),
+                StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                BackColor = BgColor,
+                Font = BodyFont
+            };
+
+            var pnlHeader = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 46,
+                BackColor = HeaderColor,
+                Padding = new Padding(16, 0, 16, 0)
+            };
+            pnlHeader.Controls.Add(new Label
+            {
+                Text = title,
+                ForeColor = Color.White,
+                Font = TitleFont,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            });
+            modal.Controls.Add(pnlHeader);
+            return modal;
+        }
+
+        public static void FitModalHeightToContent(Form modal, int bottomPadding = 24)
+        {
+            modal.AutoScaleMode = AutoScaleMode.None;
+            modal.PerformLayout();
+
+            int maxBottom = 60;
+            int maxRight = modal.ClientSize.Width;
+
+            foreach (Control c in modal.Controls)
+            {
+                if (c.Dock == DockStyle.Top || !c.Visible) continue;
+                var (bottom, right) = GetControlBoundsRelativeToForm(c, modal);
+                maxBottom = Math.Max(maxBottom, bottom);
+                maxRight = Math.Max(maxRight, right + 20);
+            }
+
+            int targetHeight = Math.Max(modal.ClientSize.Height, maxBottom + bottomPadding);
+            modal.ClientSize = new Size(maxRight, targetHeight);
+        }
+
+        private static (int bottom, int right) GetControlBoundsRelativeToForm(Control control, Form rootForm)
+        {
+            int x = control.Left;
+            int y = control.Top;
+            Control? current = control.Parent;
+            while (current != null && current != rootForm)
+            {
+                x += current.Left;
+                y += current.Top;
+                current = current.Parent;
+            }
+
+            int maxBottom = y + control.Height;
+            int maxRight = x + control.Width;
+
+            foreach (Control child in control.Controls)
+            {
+                if (!child.Visible) continue;
+                var (childBottom, childRight) = GetControlBoundsRelativeToForm(child, rootForm);
+                maxBottom = Math.Max(maxBottom, childBottom);
+                maxRight = Math.Max(maxRight, childRight);
+            }
+
+            return (maxBottom, maxRight);
+        }
+
+        public static Button CreatePrimaryButton(string text, int width = 140, int height = 38)
+        {
+            var btn = new Button
+            {
+                Text = text,
+                Size = new Size(width, height),
+                BackColor = PrimaryColor,
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Font = ButtonFont,
+                Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderSize = 0;
+            return btn;
+        }
+
+        public static Button CreateSecondaryButton(string text, int width = 110, int height = 38)
+        {
+            var btn = new Button
+            {
+                Text = text,
+                Size = new Size(width, height),
+                BackColor = Color.FromArgb(226, 232, 240),
+                ForeColor = TextColor,
+                FlatStyle = FlatStyle.Flat,
+                Font = ButtonFont,
+                Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderSize = 0;
+            return btn;
+        }
+
+        public static void ShowSuccess(string message, string title = "Notice") =>
+            MessageBox.Show(message, title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+        public static void ShowError(string message, string title = "Error") =>
+            MessageBox.Show(message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+        public static bool ShowConfirmation(string message, string title = "Confirm") =>
+            MessageBox.Show(message, title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+
+        public static string? ShowArchiveReasonPrompt(string entityType, string recordName)
+        {
+            using var modal = CreateStandardModal($"Archive {entityType}", 420, 210);
+            var lbl = new Label { Text = $"Enter reason to archive '{recordName}':", Location = new Point(20, 60), Size = new Size(380, 22), UseMnemonic = false };
+            var txtReason = new TextBox { Location = new Point(20, 86), Size = new Size(380, 56), Multiline = true, BorderStyle = BorderStyle.FixedSingle };
+
+            var btnCancel = CreateSecondaryButton("Cancel", 100, 34);
+            btnCancel.Location = new Point(180, 156);
+            btnCancel.Click += (_, _) => modal.DialogResult = DialogResult.Cancel;
+
+            var btnArchive = CreatePrimaryButton("Archive", 110, 34);
+            btnArchive.BackColor = DangerColor;
+            btnArchive.Location = new Point(290, 156);
+            btnArchive.Click += (_, _) =>
+            {
+                if (string.IsNullOrWhiteSpace(txtReason.Text))
+                {
+                    ShowError("Please fill in all required fields.");
+                    return;
+                }
+                modal.DialogResult = DialogResult.OK;
+            };
+
+            modal.Controls.AddRange(new Control[] { lbl, txtReason, btnCancel, btnArchive });
+            FitModalHeightToContent(modal);
+            return modal.ShowDialog() == DialogResult.OK ? txtReason.Text.Trim() : null;
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\UI\Shared\PaymentsViewControl.cs
+============================================================
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using ManagerUI.Services;
+
+namespace ManagerUI.UI.Shared
+{
+    public class PaymentsViewControl : UserControl
+    {
+        private readonly ApiService _apiService;
+        private readonly DataGridView _gridPayments;
+        private readonly TextBox _txtSearch;
+        private readonly ComboBox _cmbMethod;
+        private readonly CheckBox _chkDateFilter;
+        private readonly DateTimePicker _dtFrom;
+        private readonly DateTimePicker _dtTo;
+        private readonly Label _lblSummary;
+        private List<PaymentDto> _currentPayments = new();
+
+        public PaymentsViewControl(ApiService apiService)
+        {
+            _apiService = apiService;
+            Dock = DockStyle.Fill;
+            BackColor = DialogHelper.BgColor;
+
+            var tlp = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 4,
+                Padding = new Padding(30, 20, 30, 30)
+            };
+            tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 55));
+            tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+            tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            tlp.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            tlp.Controls.Add(new Label
+            {
+                Text = "Customer Payments & Audit History",
+                Font = new Font("Segoe UI", 22f, FontStyle.Bold),
+                ForeColor = DialogHelper.TextColor,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft
+            }, 0, 0);
+
+            // Search & Filter Toolbar
+            var pnlFilter = new Panel { Dock = DockStyle.Fill };
+
+            _txtSearch = new TextBox
+            {
+                Location = new Point(0, 10),
+                Width = 230,
+                PlaceholderText = "Search Customer or Transaction ID..."
+            };
+            _txtSearch.KeyDown += async (_, e) =>
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    await ReloadAsync();
+                }
+            };
+
+            _cmbMethod = new ComboBox
+            {
+                Location = new Point(240, 10),
+                Width = 140,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            _cmbMethod.Items.AddRange(new object[] { "All", "Cash", "GCash", "Card", "Maya", "Bank Transfer" });
+            _cmbMethod.SelectedIndex = 0;
+            _cmbMethod.SelectedIndexChanged += async (_, _) => await ReloadAsync();
+
+            _chkDateFilter = new CheckBox
+            {
+                Text = "Date:",
+                Location = new Point(392, 12),
+                AutoSize = true,
+                Checked = false
+            };
+            _chkDateFilter.CheckedChanged += async (_, _) =>
+            {
+                _dtFrom.Enabled = _chkDateFilter.Checked;
+                _dtTo.Enabled = _chkDateFilter.Checked;
+                await ReloadAsync();
+            };
+
+            _dtFrom = new DateTimePicker
+            {
+                Location = new Point(455, 10),
+                Width = 115,
+                Format = DateTimePickerFormat.Short,
+                Value = DateTime.Today.AddDays(-30),
+                Enabled = false
+            };
+            _dtFrom.ValueChanged += async (_, _) => { if (_chkDateFilter.Checked) await ReloadAsync(); };
+
+            var lblTo = new Label { Text = "to", Location = new Point(576, 13), AutoSize = true };
+
+            _dtTo = new DateTimePicker
+            {
+                Location = new Point(598, 10),
+                Width = 115,
+                Format = DateTimePickerFormat.Short,
+                Value = DateTime.Today,
+                Enabled = false
+            };
+            _dtTo.ValueChanged += async (_, _) => { if (_chkDateFilter.Checked) await ReloadAsync(); };
+
+            var btnSearch = DialogHelper.CreatePrimaryButton("🔍 Filter", 95, 32);
+            btnSearch.Location = new Point(724, 8);
+            btnSearch.Click += async (_, _) => await ReloadAsync();
+
+            var btnReset = DialogHelper.CreateSecondaryButton("Reset", 80, 32);
+            btnReset.Location = new Point(826, 8);
+            btnReset.Click += async (_, _) =>
+            {
+                _txtSearch.Clear();
+                _cmbMethod.SelectedIndex = 0;
+                _chkDateFilter.Checked = false;
+                await ReloadAsync();
+            };
+
+            pnlFilter.Controls.AddRange(new Control[]
+            {
+                _txtSearch, _cmbMethod, _chkDateFilter, _dtFrom, lblTo, _dtTo, btnSearch, btnReset
+            });
+            tlp.Controls.Add(pnlFilter, 0, 1);
+
+            _lblSummary = new Label
+            {
+                Dock = DockStyle.Fill,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                ForeColor = DialogHelper.TextColor,
+                Text = "Loading payments..."
+            };
+            tlp.Controls.Add(_lblSummary, 0, 2);
+
+            // Payments Data Grid
+            _gridPayments = DialogHelper.CreateCenteredGrid();
+            _gridPayments.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "TransactionId", HeaderText = "Transaction ID", FillWeight = 20 });
+            _gridPayments.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CustomerName", HeaderText = "Customer", FillWeight = 18 });
+            _gridPayments.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "PurchaseId", HeaderText = "Purchase #", FillWeight = 9 });
+            _gridPayments.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "PaymentMethod", HeaderText = "Method", FillWeight = 11 });
+            _gridPayments.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "AmountPaid", HeaderText = "Amount", FillWeight = 11, DefaultCellStyle = new DataGridViewCellStyle { Format = "C2" } });
+            _gridPayments.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "PaymentDate", HeaderText = "Date", FillWeight = 14, DefaultCellStyle = new DataGridViewCellStyle { Format = "g" } });
+            _gridPayments.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Status", HeaderText = "Status", FillWeight = 9 });
+
+            _gridPayments.Columns.Add(new DataGridViewButtonColumn
+            {
+                Name = "colDetails",
+                HeaderText = "Details",
+                Text = "👁 View",
+                UseColumnTextForButtonValue = true,
+                FillWeight = 8
+            });
+
+            bool canManage = _apiService.Role is ("Manager" or "Admin" or "Super Admin");
+            if (canManage)
+            {
+                _gridPayments.Columns.Add(new DataGridViewButtonColumn
+                {
+                    Name = "colCorrect",
+                    HeaderText = "Correct",
+                    Text = "✏️",
+                    UseColumnTextForButtonValue = true,
+                    FillWeight = 7
+                });
+                _gridPayments.Columns.Add(new DataGridViewButtonColumn
+                {
+                    Name = "colVoid",
+                    HeaderText = "Void",
+                    Text = "🚫",
+                    UseColumnTextForButtonValue = true,
+                    FillWeight = 6,
+                    DefaultCellStyle = new DataGridViewCellStyle { ForeColor = Color.Red }
+                });
+            }
+
+            _gridPayments.CellContentClick += async (_, e) =>
+            {
+                if (e.RowIndex < 0 || e.RowIndex >= _gridPayments.Rows.Count) return;
+                if (_gridPayments.Rows[e.RowIndex].DataBoundItem is not PaymentDto payment) return;
+
+                string col = _gridPayments.Columns[e.ColumnIndex].Name;
+                if (col == "colDetails")
+                {
+                    await ShowPaymentAndPurchaseDetailsAsync(payment);
+                }
+                else if (col == "colCorrect" && canManage)
+                {
+                    await ShowCorrectPaymentModalAsync(payment);
+                }
+                else if (col == "colVoid" && canManage)
+                {
+                    await ShowVoidPaymentModalAsync(payment);
+                }
+            };
+
+            tlp.Controls.Add(_gridPayments, 0, 3);
+            Controls.Add(tlp);
+        }
+
+        public async Task ReloadAsync()
+        {
+            string? search = _txtSearch.Text;
+            string? method = _cmbMethod.SelectedItem?.ToString();
+            DateTime? from = _chkDateFilter.Checked ? _dtFrom.Value.Date : null;
+            DateTime? to = _chkDateFilter.Checked ? _dtTo.Value.Date : null;
+
+            _currentPayments = await _apiService.GetPaymentsAsync(search, method, from, to);
+            _gridPayments.DataSource = _currentPayments;
+
+            var validTotal = _currentPayments
+                .Where(p => !p.Status.Equals("Voided", StringComparison.OrdinalIgnoreCase))
+                .Sum(p => p.AmountPaid);
+            int voidedCount = _currentPayments.Count(p => p.Status.Equals("Voided", StringComparison.OrdinalIgnoreCase));
+
+            _lblSummary.Text = $"Showing {_currentPayments.Count} record(s)   |   Net Collected: {validTotal:C2}   |   Voided: {voidedCount}";
+        }
+
+        private async Task ShowPaymentAndPurchaseDetailsAsync(PaymentDto payment)
+        {
+            var purchase = await _apiService.GetPurchaseByIdAsync(payment.PurchaseId);
+            string itemsDetail = purchase != null && purchase.Items.Count > 0
+                ? string.Join("\r\n", purchase.Items.Select(i => $"   • {i.Quantity}x {i.ProductName} @ {i.UnitPrice:C2} = {i.SubTotal:C2}"))
+                : $"   • {payment.ItemsSummary}";
+
+            using var modal = DialogHelper.CreateStandardModal($"Payment & Purchase Details — {payment.TransactionId}", 560, 450);
+            var txt = new TextBox
+            {
+                Location = new Point(20, 60),
+                Size = new Size(520, 315),
+                Multiline = true,
+                ReadOnly = true,
+                BackColor = Color.White,
+                Font = new Font("Consolas", 9.5f),
+                ScrollBars = ScrollBars.Vertical,
+                Text =
+                    $"PAYMENT INFORMATION\r\n" +
+                    $"------------------------------------------------------------\r\n" +
+                    $"Transaction ID   : {payment.TransactionId}\r\n" +
+                    $"Payment Status   : {payment.Status}\r\n" +
+                    $"Customer         : {payment.CustomerName} ({payment.CustomerEmail})\r\n" +
+                    $"Payment Method   : {payment.PaymentMethod}\r\n" +
+                    $"Amount Paid      : {payment.AmountPaid:C2}\r\n" +
+                    $"Payment Date     : {payment.PaymentDate.ToLocalTime():MMMM dd, yyyy hh:mm:ss tt}\r\n" +
+                    $"Recorded By      : {payment.RecordedBy}\r\n" +
+                    $"Payment Notes    : {payment.Notes ?? "None"}\r\n" +
+                    $"Last Modified By : {payment.LastModifiedBy ?? "N/A"}\r\n" +
+                    $"Last Modified At : {(payment.LastModifiedAt.HasValue ? payment.LastModifiedAt.Value.ToLocalTime().ToString("g") : "N/A")}\r\n" +
+                    $"Audit Reason     : {payment.LastActionReason ?? "N/A"}\r\n\r\n" +
+                    $"ASSOCIATED PURCHASE (#{payment.PurchaseId})\r\n" +
+                    $"------------------------------------------------------------\r\n" +
+                    $"Purchase Date    : {(purchase?.PurchaseDate.ToLocalTime().ToString("g") ?? payment.PaymentDate.ToLocalTime().ToString("g"))}\r\n" +
+                    $"Purchase Total   : {payment.PurchaseTotal:C2}\r\n" +
+                    $"Loyalty Points   : +{purchase?.PointsEarned ?? 0} pts\r\n" +
+                    $"Purchased Items  :\r\n{itemsDetail}"
+            };
+
+            var btnHistory = DialogHelper.CreateSecondaryButton("Customer History", 150, 36);
+            btnHistory.Location = new Point(20, 388);
+            btnHistory.Click += async (_, _) =>
+            {
+                await CustomerPaymentHistoryModal.ShowAsync(_apiService, payment.CustomerId, payment.CustomerName);
+            };
+
+            var btnClose = DialogHelper.CreatePrimaryButton("Close", 120, 36);
+            btnClose.Location = new Point(420, 388);
+            btnClose.Click += (_, _) => modal.DialogResult = DialogResult.OK;
+
+            modal.Controls.AddRange(new Control[] { txt, btnHistory, btnClose });
+            modal.AcceptButton = btnClose;
+            modal.CancelButton = btnClose;
+            DialogHelper.FitModalHeightToContent(modal);
+            modal.ShowDialog();
+        }
+
+        private async Task ShowCorrectPaymentModalAsync(PaymentDto payment)
+        {
+            if (payment.Status.Equals("Voided", StringComparison.OrdinalIgnoreCase))
+            {
+                DialogHelper.ShowError("Voided payments cannot be corrected.");
+                return;
+            }
+
+            using var modal = DialogHelper.CreateStandardModal($"Correct Payment — {payment.TransactionId}", 440, 380);
+
+            var lblMethod = new Label { Text = "Payment Method *:", Location = new Point(20, 60), AutoSize = true };
+            var cmbMethod = new ComboBox
+            {
+                Location = new Point(20, 82),
+                Width = 400,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            cmbMethod.Items.AddRange(new object[] { "Cash", "GCash", "Card", "Maya", "Bank Transfer" });
+            int idx = cmbMethod.Items.IndexOf(payment.PaymentMethod);
+            cmbMethod.SelectedIndex = idx >= 0 ? idx : 0;
+
+            var lblAmount = new Label { Text = "Corrected Amount Paid *:", Location = new Point(20, 118), AutoSize = true };
+            var txtAmount = new TextBox
+            {
+                Location = new Point(20, 140),
+                Width = 400,
+                Text = payment.AmountPaid.ToString("0.00")
+            };
+
+            var lblNotes = new Label { Text = "Reference / Notes:", Location = new Point(20, 176), AutoSize = true };
+            var txtNotes = new TextBox
+            {
+                Location = new Point(20, 198),
+                Width = 400,
+                Text = payment.Notes ?? string.Empty
+            };
+
+            var lblReason = new Label { Text = "Reason for Correction (Required for Audit) *:", Location = new Point(20, 234), AutoSize = true };
+            var txtReason = new TextBox
+            {
+                Location = new Point(20, 256),
+                Width = 400,
+                Height = 52,
+                Multiline = true
+            };
+
+            var btnSave = DialogHelper.CreatePrimaryButton("Save Payment Correction", 400, 40);
+            btnSave.Location = new Point(20, 322);
+            btnSave.Click += async (_, _) =>
+            {
+                if (!decimal.TryParse(txtAmount.Text, out decimal correctedAmount) || correctedAmount <= 0)
+                {
+                    DialogHelper.ShowError("Please enter a valid positive amount.");
+                    return;
+                }
+                if (string.IsNullOrWhiteSpace(txtReason.Text))
+                {
+                    DialogHelper.ShowError("An audit reason is mandatory when correcting a payment.");
+                    return;
+                }
+
+                btnSave.Enabled = false;
+                var (success, error) = await _apiService.CorrectPaymentWithDetailsAsync(
+                    payment.PaymentId,
+                    cmbMethod.SelectedItem?.ToString() ?? payment.PaymentMethod,
+                    correctedAmount,
+                    txtNotes.Text.Trim(),
+                    txtReason.Text.Trim());
+                btnSave.Enabled = true;
+
+                if (success)
+                {
+                    DialogHelper.ShowSuccess("Payment record corrected and logged in the audit trail.");
+                    modal.DialogResult = DialogResult.OK;
+                    await ReloadAsync();
+                }
+                else
+                {
+                    DialogHelper.ShowError(error ?? "Failed to correct payment.");
+                }
+            };
+
+            modal.Controls.AddRange(new Control[]
+            {
+                lblMethod, cmbMethod, lblAmount, txtAmount, lblNotes, txtNotes, lblReason, txtReason, btnSave
+            });
+            DialogHelper.FitModalHeightToContent(modal);
+            modal.ShowDialog();
+        }
+
+        private async Task ShowVoidPaymentModalAsync(PaymentDto payment)
+        {
+            if (payment.Status.Equals("Voided", StringComparison.OrdinalIgnoreCase))
+            {
+                DialogHelper.ShowError("This payment is already voided.");
+                return;
+            }
+
+            using var modal = DialogHelper.CreateStandardModal($"Void Payment — {payment.TransactionId}", 440, 250);
+            var lblWarn = new Label
+            {
+                Text = $"Voiding {payment.TransactionId} ({payment.AmountPaid:C2}) retains the record for auditing.\nEnter mandatory reason:",
+                Location = new Point(20, 58),
+                Size = new Size(400, 40)
+            };
+            var txtReason = new TextBox
+            {
+                Location = new Point(20, 104),
+                Size = new Size(400, 60),
+                Multiline = true
+            };
+            var btnVoid = DialogHelper.CreatePrimaryButton("Confirm Void Payment", 400, 38);
+            btnVoid.BackColor = DialogHelper.DangerColor;
+            btnVoid.Location = new Point(20, 178);
+            btnVoid.Click += async (_, _) =>
+            {
+                if (string.IsNullOrWhiteSpace(txtReason.Text))
+                {
+                    DialogHelper.ShowError("An audit reason is required to void a payment.");
+                    return;
+                }
+
+                btnVoid.Enabled = false;
+                var (success, error) = await _apiService.VoidPaymentWithDetailsAsync(payment.PaymentId, txtReason.Text.Trim());
+                btnVoid.Enabled = true;
+
+                if (success)
+                {
+                    DialogHelper.ShowSuccess("Payment marked as Voided and logged in the audit trail.");
+                    modal.DialogResult = DialogResult.OK;
+                    await ReloadAsync();
+                }
+                else
+                {
+                    DialogHelper.ShowError(error ?? "Failed to void payment.");
+                }
+            };
+
+            modal.Controls.AddRange(new Control[] { lblWarn, txtReason, btnVoid });
+            DialogHelper.FitModalHeightToContent(modal);
+            modal.ShowDialog();
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\UI\Shared\PurchaseEntryModal.cs
+============================================================
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using CRMCoffeeShop.domain.entities;
+using ManagerUI.Services;
+
+namespace ManagerUI.UI.Shared
+{
+    public static class PurchaseEntryModal
+    {
+        private class CartEntry
+        {
+            public int ProductId { get; set; }
+            public string ProductName { get; set; } = string.Empty;
+            public int Quantity { get; set; }
+            public decimal UnitPrice { get; set; }
+            public decimal SubTotal => Math.Round(UnitPrice * Quantity, 2);
+        }
+
+        public static async Task<bool> ShowAsync(ApiService apiService, PurchaseDto? existing = null)
+        {
+            if (existing != null && apiService.Role is not ("Manager" or "Admin" or "Super Admin"))
+            {
+                DialogHelper.ShowError("Only authorized Managers or Admins can edit purchase records.");
+                return false;
+            }
+
+            var customers = await apiService.GetCustomersAsync();
+            var allProducts = await apiService.GetProductsAsync();
+            var activeProducts = allProducts.Where(p => p.IsActive).ToList();
+
+            if (customers.Count == 0 || activeProducts.Count == 0)
+            {
+                DialogHelper.ShowError("You need at least one active Customer and one active Product before recording a purchase.");
+                return false;
+            }
+
+            bool isEdit = existing != null;
+            var cart = new List<CartEntry>();
+
+            if (existing != null)
+            {
+                var lineItems = existing.Items;
+                if ((lineItems == null || lineItems.Count == 0) && existing.PurchaseId > 0)
+                {
+                    var fullPurchase = await apiService.GetPurchaseByIdAsync(existing.PurchaseId);
+                    lineItems = fullPurchase?.Items ?? new List<PurchaseLineDto>();
+                }
+                if (lineItems != null)
+                {
+                    foreach (var item in lineItems)
+                    {
+                        var prod = allProducts.FirstOrDefault(p => p.ProductId == item.ProductId);
+                        cart.Add(new CartEntry
+                        {
+                            ProductId = item.ProductId,
+                            ProductName = !string.IsNullOrWhiteSpace(item.ProductName)
+                                ? item.ProductName
+                                : (prod?.ProductName ?? $"Product #{item.ProductId}"),
+                            Quantity = Math.Max(1, item.Quantity),
+                            UnitPrice = item.UnitPrice > 0 ? item.UnitPrice : (prod?.UnitPrice ?? 0m)
+                        });
+                    }
+                }
+            }
+
+            using var modal = DialogHelper.CreateStandardModal(isEdit ? "Edit Purchase" : "Record New Purchase", 520, 560);
+
+            var lblCustomer = new Label { Text = "Customer:", Location = new Point(20, 58), AutoSize = true };
+            var cmbCustomer = new ComboBox
+            {
+                Location = new Point(20, 80),
+                Width = 480,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+
+            var lblPayment = new Label { Text = "Payment Method:", Location = new Point(20, 115), AutoSize = true };
+            var cmbPayment = new ComboBox
+            {
+                Location = new Point(20, 137),
+                Width = 220,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            cmbPayment.Items.AddRange(new object[] { "Cash", "GCash", "Card", "Maya", "Bank Transfer" });
+
+            var lblNotes = new Label { Text = "Payment Ref / Notes (Optional):", Location = new Point(252, 115), AutoSize = true };
+            var txtNotes = new TextBox
+            {
+                Location = new Point(252, 137),
+                Width = 248,
+                PlaceholderText = "e.g. Receipt # or E-Wallet Ref",
+                Text = existing?.PaymentNotes ?? string.Empty
+            };
+
+            var lblProduct = new Label { Text = "Product:", Location = new Point(20, 172), AutoSize = true };
+            var cmbProduct = new ComboBox
+            {
+                Location = new Point(20, 194),
+                Width = 285,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                FormattingEnabled = true
+            };
+            cmbProduct.Format += (_, e) =>
+            {
+                if (e.ListItem is Product p)
+                    e.Value = $"{p.ProductName} ({p.UnitPrice:C2})";
+            };
+
+            var lblQty = new Label { Text = "Qty:", Location = new Point(315, 172), AutoSize = true };
+            var numQty = new NumericUpDown
+            {
+                Location = new Point(315, 194),
+                Width = 65,
+                Minimum = 1,
+                Maximum = 500,
+                Value = 1
+            };
+
+            var btnAdd = DialogHelper.CreatePrimaryButton("➕ Add", 110, 30);
+            btnAdd.Location = new Point(390, 192);
+
+            var gridCart = new DataGridView
+            {
+                Location = new Point(20, 234),
+                Size = new Size(480, 175),
+                BackgroundColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle,
+                ReadOnly = true,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                AllowUserToResizeRows = false,
+                RowHeadersVisible = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                MultiSelect = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                AutoGenerateColumns = false
+            };
+            gridCart.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "ProductName", HeaderText = "Product", FillWeight = 44 });
+            gridCart.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Quantity", HeaderText = "Qty", FillWeight = 14 });
+            gridCart.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "UnitPrice", HeaderText = "Unit Price", FillWeight = 20, DefaultCellStyle = new DataGridViewCellStyle { Format = "C2" } });
+            gridCart.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "SubTotal", HeaderText = "Subtotal", FillWeight = 22, DefaultCellStyle = new DataGridViewCellStyle { Format = "C2" } });
+
+            var btnRemove = new Button
+            {
+                Text = "🗑 Remove Selected",
+                Location = new Point(20, 418),
+                Size = new Size(155, 32),
+                BackColor = Color.White,
+                ForeColor = DialogHelper.DangerColor,
+                FlatStyle = FlatStyle.Flat,
+                Font = DialogHelper.ButtonFont,
+                Cursor = Cursors.Hand
+            };
+            btnRemove.FlatAppearance.BorderColor = DialogHelper.DangerColor;
+
+            var lblTotal = new Label
+            {
+                Location = new Point(250, 422),
+                Size = new Size(250, 26),
+                TextAlign = ContentAlignment.MiddleRight,
+                Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+                ForeColor = DialogHelper.TextColor,
+                Text = "Total: ₱0.00"
+            };
+
+            var btnComplete = DialogHelper.CreatePrimaryButton(isEdit ? "Save Purchase Changes" : "Complete Purchase & Record Payment", 480, 42);
+            btnComplete.Location = new Point(20, 460);
+
+            modal.Controls.AddRange(new Control[]
+            {
+                lblCustomer, cmbCustomer,
+                lblPayment, cmbPayment, lblNotes, txtNotes,
+                lblProduct, cmbProduct, lblQty, numQty, btnAdd,
+                gridCart, btnRemove, lblTotal, btnComplete
+            });
+
+            cmbCustomer.DisplayMember = "FullName";
+            cmbCustomer.ValueMember = "CustomerId";
+            cmbCustomer.DataSource = customers;
+            if (cmbCustomer.Items.Count > 0)
+            {
+                int idx = existing != null ? customers.FindIndex(c => c.CustomerId == existing.CustomerId) : 0;
+                cmbCustomer.SelectedIndex = idx >= 0 && idx < cmbCustomer.Items.Count ? idx : 0;
+            }
+
+            if (cmbPayment.Items.Count > 0)
+            {
+                int payIdx = !string.IsNullOrWhiteSpace(existing?.PaymentMethod)
+                    ? cmbPayment.Items.IndexOf(existing.PaymentMethod)
+                    : 0;
+                cmbPayment.SelectedIndex = payIdx >= 0 && payIdx < cmbPayment.Items.Count ? payIdx : 0;
+            }
+
+            cmbProduct.DataSource = activeProducts;
+            if (cmbProduct.Items.Count > 0)
+                cmbProduct.SelectedIndex = 0;
+
+            void RefreshCartGrid()
+            {
+                gridCart.DataSource = null;
+                gridCart.DataSource = cart.ToList();
+                decimal total = cart.Sum(x => x.SubTotal);
+                lblTotal.Text = $"Total: {total:C2}";
+            }
+
+            btnAdd.Click += (_, _) =>
+            {
+                if (cmbProduct.SelectedItem is not Product selectedProd) return;
+                int qty = Math.Clamp((int)numQty.Value, 1, 500);
+                var existingLine = cart.FirstOrDefault(c => c.ProductId == selectedProd.ProductId);
+                if (existingLine != null)
+                {
+                    existingLine.Quantity += qty;
+                }
+                else
+                {
+                    cart.Add(new CartEntry
+                    {
+                        ProductId = selectedProd.ProductId,
+                        ProductName = selectedProd.ProductName,
+                        Quantity = qty,
+                        UnitPrice = selectedProd.UnitPrice
+                    });
+                }
+                numQty.Value = 1;
+                RefreshCartGrid();
+            };
+
+            btnRemove.Click += (_, _) =>
+            {
+                CartEntry? entry = gridCart.CurrentRow?.DataBoundItem as CartEntry
+                    ?? (gridCart.SelectedRows.Count > 0 ? gridCart.SelectedRows[0].DataBoundItem as CartEntry : null);
+                if (entry == null) return;
+                cart.Remove(entry);
+                RefreshCartGrid();
+            };
+
+            bool saved = false;
+            btnComplete.Click += async (_, _) =>
+            {
+                if (cmbCustomer.SelectedItem is not Customer selectedCust)
+                {
+                    DialogHelper.ShowError("Please select a customer.");
+                    return;
+                }
+                if (cart.Count == 0)
+                {
+                    DialogHelper.ShowError("Please add at least one product to the cart before completing the purchase.");
+                    return;
+                }
+
+                string paymentMethod = cmbPayment.SelectedItem?.ToString() ?? "Cash";
+                var payload = new
+                {
+                    CustomerId = selectedCust.CustomerId,
+                    PaymentMethod = paymentMethod,
+                    PaymentNotes = string.IsNullOrWhiteSpace(txtNotes.Text) ? null : txtNotes.Text.Trim(),
+                    PurchaseItems = cart.Select(c => new
+                    {
+                        c.ProductId,
+                        c.Quantity
+                    }).ToList()
+                };
+
+                btnComplete.Enabled = false;
+                var (success, error) = isEdit
+                    ? await apiService.UpdatePurchaseWithDetailsAsync(payload, existing!.PurchaseId)
+                    : await apiService.AddPurchaseWithDetailsAsync(payload);
+                btnComplete.Enabled = true;
+
+                if (success)
+                {
+                    saved = true;
+                    DialogHelper.ShowSuccess(isEdit
+                        ? "Purchase and linked payment record successfully updated."
+                        : $"Purchase & {paymentMethod} payment recorded for {selectedCust.FullName} ({cart.Sum(c => c.SubTotal):C2}).");
+                    modal.DialogResult = DialogResult.OK;
+                }
+                else
+                {
+                    DialogHelper.ShowError(string.IsNullOrWhiteSpace(error)
+                        ? "Failed to save purchase."
+                        : $"Failed to save purchase: {error}");
+                }
+            };
+
+            RefreshCartGrid();
+            DialogHelper.FitModalHeightToContent(modal);
+            modal.ShowDialog();
+            return saved;
+        }
+    }
+}
+
+============================================================
+FILE: ManagerUI\UI\Shared\PurchasesViewControl.cs
+============================================================
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using CRMCoffeeShop.domain.entities;
+using ManagerUI.Services;
+
+namespace ManagerUI.UI.Shared
+{
+    public class PurchasesViewControl : UserControl
+    {
+        private readonly ApiService _apiService;
+        private readonly DataGridView _gridPurchases;
+        private List<Product> _cachedProducts = new();
+        public event Func<Task>? DataChanged;
+
+        public PurchasesViewControl(ApiService apiService)
+        {
+            _apiService = apiService;
+            Dock = DockStyle.Fill;
+            BackColor = DialogHelper.BgColor;
+
+            bool canManage = _apiService.Role is ("Manager" or "Admin" or "Super Admin");
+            var tlp = DialogHelper.CreatePageLayout("Customer Purchases", out var toolbar);
+
+            var btnAdd = DialogHelper.CreatePrimaryButton(canManage ? "➕ Record New Purchase" : "➕ Add New Purchase", 200, 38);
+            btnAdd.Dock = DockStyle.Right;
+            btnAdd.Click += async (_, _) =>
+            {
+                if (await PurchaseEntryModal.ShowAsync(_apiService, null))
+                {
+                    await ReloadAsync();
+                    if (DataChanged != null) await DataChanged();
+                }
+            };
+            toolbar.Controls.Add(btnAdd);
+
+            _gridPurchases = DialogHelper.CreateCenteredGrid();
+            _gridPurchases.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "PurchaseId", HeaderText = "ID", FillWeight = 7 });
+            _gridPurchases.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "TransactionId", HeaderText = "Transaction ID", FillWeight = 16 });
+            _gridPurchases.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CustomerName", HeaderText = "Customer", FillWeight = 17 });
+            _gridPurchases.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "PaymentMethod", HeaderText = "Payment", FillWeight = 10 });
+            _gridPurchases.Columns.Add(new DataGridViewTextBoxColumn { Name = "colItemsOrdered", DataPropertyName = "ItemsSummary", HeaderText = "Items Ordered", FillWeight = 24 });
+            _gridPurchases.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "TotalAmount", HeaderText = "Total", FillWeight = 10, DefaultCellStyle = new DataGridViewCellStyle { Format = "C2" } });
+            _gridPurchases.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "PurchaseDate", HeaderText = "Date & Time", FillWeight = 14, DefaultCellStyle = new DataGridViewCellStyle { Format = "g" } });
+
+            _gridPurchases.CellFormatting += (_, e) =>
+            {
+                if (e.RowIndex >= 0 && _gridPurchases.Columns[e.ColumnIndex].Name == "colItemsOrdered" &&
+                    _gridPurchases.Rows[e.RowIndex].DataBoundItem is PurchaseDto purchase)
+                {
+                    if (purchase.Items != null && purchase.Items.Count > 0)
+                    {
+                        e.Value = string.Join(", ", purchase.Items.Select(i =>
+                        {
+                            var name = !string.IsNullOrWhiteSpace(i.ProductName) && !i.ProductName.StartsWith("Product #", StringComparison.OrdinalIgnoreCase)
+                                ? i.ProductName
+                                : _cachedProducts.FirstOrDefault(p => p.ProductId == i.ProductId)?.ProductName ?? $"Product #{i.ProductId}";
+                            return $"{i.Quantity}x {name}";
+                        }));
+                        e.FormattingApplied = true;
+                    }
+                }
+            };
+
+            if (canManage)
+            {
+                _gridPurchases.Columns.Add(new DataGridViewButtonColumn { Name = "colEdit", HeaderText = "Edit", Text = "✏️", UseColumnTextForButtonValue = true, FillWeight = 6 });
+                _gridPurchases.Columns.Add(new DataGridViewButtonColumn { Name = "colArchive", HeaderText = "Archive", Text = "🗑", UseColumnTextForButtonValue = true, FillWeight = 6, DefaultCellStyle = new DataGridViewCellStyle { ForeColor = Color.Red } });
+
+                _gridPurchases.CellContentClick += async (_, e) =>
+                {
+                    if (e.RowIndex < 0 || e.RowIndex >= _gridPurchases.Rows.Count) return;
+                    if (_gridPurchases.Rows[e.RowIndex].DataBoundItem is not PurchaseDto purchase) return;
+
+                    string colName = _gridPurchases.Columns[e.ColumnIndex].Name;
+                    if (colName == "colEdit")
+                    {
+                        if (await PurchaseEntryModal.ShowAsync(_apiService, purchase))
+                        {
+                            await ReloadAsync();
+                            if (DataChanged != null) await DataChanged();
+                        }
+                    }
+                    else if (colName == "colArchive")
+                    {
+                        string? reason = DialogHelper.ShowArchiveReasonPrompt("Purchase", $"Purchase #{purchase.PurchaseId}");
+                        if (string.IsNullOrWhiteSpace(reason)) return;
+                        if (await _apiService.ArchivePurchaseAsync(purchase.PurchaseId, reason))
+                        {
+                            DialogHelper.ShowSuccess("Purchase archived successfully.");
+                            await ReloadAsync();
+                            if (DataChanged != null) await DataChanged();
+                        }
+                        else
+                        {
+                            DialogHelper.ShowError("Failed to archive purchase.");
+                        }
+                    }
+                };
+            }
+
+            tlp.Controls.Add(_gridPurchases, 0, 2);
+            Controls.Add(tlp);
+        }
+
+        public async Task ReloadAsync()
+        {
+            if (_cachedProducts.Count == 0)
+                _cachedProducts = await _apiService.GetProductsAsync();
+            _gridPurchases.DataSource = await _apiService.GetPurchasesAsync();
+        }
+    }
+}
+

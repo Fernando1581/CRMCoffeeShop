@@ -17,13 +17,11 @@ namespace ManagerUI.UI.Manager
         private readonly ApiService _apiService;
         private readonly string _user;
         private readonly string _tenant;
-
         private Panel _pnlSidebar = null!;
         private Label _lblSubHeader = null!;
         private Label _lblPlanBadge = null!;
         private Label _lblSyncBadge = null!;
         private Panel? _pnlMainContent;
-
         private ManagerDashboardViewControl _biView = null!;
         private CustomersView _customersView = null!;
         private PurchasesView _purchasesView = null!;
@@ -33,10 +31,8 @@ namespace ManagerUI.UI.Manager
         private ManagerRetentionViewControl _retentionView = null!;
         private ManagerReportsView _reportsView = null!;
         private AuditLogsView _auditView = null!;
-
         private readonly Dictionary<UserControl, Button> _navButtons = new();
         private TenantSubscriptionClientDto? _currentSubscription;
-
         private readonly Color _sidebarColor = Color.FromArgb(92, 58, 33);
         private readonly Color _primaryColor = Color.FromArgb(245, 158, 11);
 
@@ -67,14 +63,11 @@ namespace ManagerUI.UI.Manager
                     Close();
                     return;
                 }
-
                 _currentSubscription = sub;
                 _lblSubHeader.Text = $"MANAGER • {_tenant.ToUpper()}";
                 _lblPlanBadge.Text = $"PLAN: {sub.PlanCode.ToUpper()}";
-
                 BuildDynamicNavigation(sub);
                 await ReloadAllViewsAsync(sub);
-
                 var sync = await _apiService.GetSyncStatusAsync();
                 _lblSyncBadge.Text = sync.IsCloudReachable ? "● Cloud Backup Connected" : "● Local DB Active";
                 _lblSyncBadge.ForeColor = sync.IsCloudReachable ? Color.LightGreen : Color.Gold;
@@ -89,7 +82,6 @@ namespace ManagerUI.UI.Manager
         {
             if (sub == null || sub.HasFeature(SubscriptionFeatureKeys.BiAnalytics))
                 await _biView.ReloadAsync();
-
             await _customersView.ReloadAsync();
             await _purchasesView.ReloadAsync();
             await _paymentsView.ReloadAsync();
@@ -97,7 +89,6 @@ namespace ManagerUI.UI.Manager
             await SafeReloadViewAsync(_supportView);
             await _retentionView.ReloadAsync();
             await _auditView.ReloadAsync();
-
             if (sub == null || sub.HasFeature(SubscriptionFeatureKeys.AdvancedReports))
                 await _reportsView.ReloadAsync();
         }
@@ -112,29 +103,14 @@ namespace ManagerUI.UI.Manager
             _pnlSidebar = new Panel { Dock = DockStyle.Left, Width = 250, BackColor = _sidebarColor };
             Controls.Add(_pnlSidebar);
 
-            var pnlLogoBg = new Panel { Location = new Point(20, 20), Size = new Size(50, 50), BackColor = Color.White };
-            try
+            _pnlSidebar.Controls.Add(new PictureBox
             {
-                pnlLogoBg.Controls.Add(new PictureBox
-                {
-                    Image = Image.FromFile("Resources/logo.png"),
-                    SizeMode = PictureBoxSizeMode.Zoom,
-                    Dock = DockStyle.Fill,
-                    Padding = new Padding(2)
-                });
-            }
-            catch
-            {
-                pnlLogoBg.Controls.Add(new Label
-                {
-                    Text = "☕",
-                    Font = new Font("Segoe UI", 20f),
-                    ForeColor = _primaryColor,
-                    Dock = DockStyle.Fill,
-                    TextAlign = ContentAlignment.MiddleCenter
-                });
-            }
-            _pnlSidebar.Controls.Add(pnlLogoBg);
+                Image = Image.FromFile("Resources/logo.png"),
+                Location = new Point(20, 20),
+                Size = new Size(50, 50),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = Color.Transparent
+            });
 
             _pnlSidebar.Controls.Add(new Label
             {
@@ -212,32 +188,25 @@ namespace ManagerUI.UI.Manager
             _auditView = new AuditLogsView(_apiService, "Branch Activity & Audit Logs");
 
             WireDashboardNavigation();
-
             _pnlMainContent.Controls.AddRange(new Control[]
             {
                 _biView, _customersView, _purchasesView, _paymentsView,
                 _productsView, _supportView, _retentionView, _reportsView, _auditView
             });
-
             ShowView(_customersView);
         }
 
         private void WireDashboardNavigation()
         {
             _biView.RefreshAllRequested += async () => await ReloadAllViewsAsync(_currentSubscription);
-
             _biView.NavigatePurchasesRequested += async () =>
                 await NavigateToViewAsync(_purchasesView, () => _purchasesView.ReloadAsync());
-
             _biView.NavigatePaymentsRequested += async () =>
                 await NavigateToViewAsync(_paymentsView, () => _paymentsView.ReloadAsync());
-
             _biView.NavigateProductsRequested += async () =>
                 await NavigateToViewAsync(_productsView, () => _productsView.ReloadAsync());
-
             _biView.NavigateTicketsRequested += async () =>
                 await NavigateToViewAsync(_supportView, () => SafeReloadViewAsync(_supportView));
-
             _biView.NavigateRetentionTabRequested += async tabIndex =>
             {
                 await NavigateToViewAsync(_retentionView, async () =>
@@ -252,7 +221,6 @@ namespace ManagerUI.UI.Manager
         {
             if (_navButtons.TryGetValue(target, out var navBtn))
                 DialogHelper.ActivateSidebarButton(_pnlSidebar, navBtn, _sidebarColor, _primaryColor);
-
             ShowView(target);
             await reloadAction();
         }
@@ -261,7 +229,6 @@ namespace ManagerUI.UI.Manager
         {
             _navButtons.Clear();
             var navItems = new List<(string Label, UserControl View, Func<Task> OnOpen)>();
-
             if (sub.HasFeature(SubscriptionFeatureKeys.BiAnalytics))
             {
                 navItems.Add(("📊  BI Analytics", _biView, async () =>
@@ -272,49 +239,42 @@ namespace ManagerUI.UI.Manager
                 }
                 ));
             }
-
             navItems.Add(("👥  Customer Records", _customersView, async () =>
             {
                 ShowView(_customersView);
                 await _customersView.ReloadAsync();
             }
             ));
-
             navItems.Add(("🛒  Customer Purchases", _purchasesView, async () =>
             {
                 ShowView(_purchasesView);
                 await _purchasesView.ReloadAsync();
             }
             ));
-
             navItems.Add(("💳  Payments", _paymentsView, async () =>
             {
                 ShowView(_paymentsView);
                 await _paymentsView.ReloadAsync();
             }
             ));
-
             navItems.Add(("☕  Products Catalog", _productsView, async () =>
             {
                 ShowView(_productsView);
                 await _productsView.ReloadAsync();
             }
             ));
-
             navItems.Add(("💬  Customer Support", _supportView, async () =>
             {
                 ShowView(_supportView);
                 await SafeReloadViewAsync(_supportView);
             }
             ));
-
             navItems.Add(("🎁  Loyalty & Promotions", _retentionView, async () =>
             {
                 ShowView(_retentionView);
                 await _retentionView.ReloadAsync();
             }
             ));
-
             if (sub.HasFeature(SubscriptionFeatureKeys.AdvancedReports))
             {
                 navItems.Add(("📈  Reports Center", _reportsView, async () =>
@@ -324,7 +284,6 @@ namespace ManagerUI.UI.Manager
                 }
                 ));
             }
-
             navItems.Add(("📋  Audit Logs", _auditView, async () =>
             {
                 ShowView(_auditView);
@@ -335,7 +294,6 @@ namespace ManagerUI.UI.Manager
             int top = 96;
             Button? firstBtn = null;
             UserControl? defaultView = null;
-
             foreach (var item in navItems)
             {
                 var captured = item;
@@ -359,7 +317,6 @@ namespace ManagerUI.UI.Manager
                     42);
                 btn.UseMnemonic = false;
                 _navButtons[captured.View] = btn;
-
                 if (firstBtn == null)
                 {
                     firstBtn = btn;
@@ -367,7 +324,6 @@ namespace ManagerUI.UI.Manager
                 }
                 top += 45;
             }
-
             if (firstBtn != null && defaultView != null)
             {
                 DialogHelper.ActivateSidebarButton(_pnlSidebar, firstBtn, _sidebarColor, _primaryColor);
@@ -390,7 +346,6 @@ namespace ManagerUI.UI.Manager
                 .Where(m => m.Name.Equals("ReloadAsync", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(m => m.GetParameters().Length)
                 .ToList();
-
             foreach (var method in methods)
             {
                 var parameters = method.GetParameters();
@@ -399,7 +354,6 @@ namespace ManagerUI.UI.Manager
                     var args = parameters.Length == 0
                         ? null
                         : parameters.Select(p => p.DefaultValue).ToArray();
-
                     if (method.Invoke(view, args) is Task task)
                     {
                         await task;
