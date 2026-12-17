@@ -1,0 +1,321 @@
+﻿using System.Drawing;
+using System.Windows.Forms;
+using ManagerUI.Services;
+
+namespace ManagerUI.UI.Manager;
+
+/// <summary>Manager-only BI analysis. Uses the existing tenant-scoped manager BI endpoint.</summary>
+public sealed class ManagerBiAnalyticsViewControl : UserControl
+{
+    private readonly ApiService _api;
+    private readonly DateTimePicker _from = new() { Format = DateTimePickerFormat.Short, Value = DateTime.Today.AddMonths(-3), Width = 125 };
+    private readonly DateTimePicker _to = new() { Format = DateTimePickerFormat.Short, Value = DateTime.Today, Width = 125 };
+    private readonly NumericUpDown _inactiveDays = new() { Minimum = 1, Maximum = 365, Value = 30, Width = 72 };
+    private readonly Label _status = new() { AutoSize = true, ForeColor = Color.DimGray };
+    private readonly FlowLayoutPanel _kpis = new() { Dock = DockStyle.Top, Height = 112, WrapContents = false, AutoScroll = true, Padding = new Padding(4) };
+    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
+    private readonly DataGridView _customers = MakeGrid();
+    private readonly DataGridView _actions = MakeGrid();
+    private readonly DataGridView _products = MakeGrid();
+    private readonly DataGridView _support = MakeGrid();
+    private readonly DataGridView _segments = MakeGrid();
+    private readonly SimpleBiChart _growthChart = new() { Dock = DockStyle.Fill };
+    private readonly SimpleBiChart _segmentChart = new() { Dock = DockStyle.Fill };
+    private readonly SimpleBiChart _frequencyChart = new() { Dock = DockStyle.Fill };
+    private readonly SimpleBiChart _productsChart = new() { Dock = DockStyle.Fill };
+    private readonly SimpleBiChart _retentionChart = new() { Dock = DockStyle.Fill };
+    private readonly SimpleBiChart _supportChart = new() { Dock = DockStyle.Fill };
+    private ComprehensiveBiDashboardDto? _data;
+    private ComprehensiveBiDashboardDto? _previousData;
+
+    public ManagerBiAnalyticsViewControl(ApiService api)
+    {
+        _api = api;
+        BackColor = Color.FromArgb(248, 246, 242);
+        Dock = DockStyle.Fill;
+        BuildUi();
+    }
+
+    private void BuildUi()
+    {
+        var header = new Panel { Dock = DockStyle.Top, Height = 100, Padding = new Padding(20, 12, 20, 8) };
+        var title = new Label { Text = "BUSINESS INTELLIGENCE & KPI ANALYSIS", Font = new Font("Segoe UI", 17, FontStyle.Bold), AutoSize = true, Location = new Point(18, 8), ForeColor = Color.FromArgb(75, 48, 30) };
+        var filter = new FlowLayoutPanel { Location = new Point(18, 48), Height = 38, Width = 1100, WrapContents = false, Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right };
+        filter.Controls.AddRange(new Control[] { new Label { Text = "From", AutoSize = true, Padding = new Padding(0, 8, 0, 0) }, _from, new Label { Text = "To", AutoSize = true, Padding = new Padding(0, 8, 0, 0) }, _to, new Label { Text = "Inactive after (days)", AutoSize = true, Padding = new Padding(0, 8, 0, 0) }, _inactiveDays, MakeButton("Apply analysis", async (_, _) => await ReloadAsync()), MakeButton("Refresh", async (_, _) => await ReloadAsync()), _status });
+        header.Controls.Add(title); header.Controls.Add(filter);
+        _kpis.Location = new Point(0, 100);
+        var main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16, 0, 16, 14) };
+        _tabs.TabPages.Add(MakeTab("Charts & trends", BuildChartsPage()));
+        _tabs.TabPages.Add(MakeTab("Customer segments", _segments));
+        _tabs.TabPages.Add(MakeTab("Customer records", _customers));
+        _tabs.TabPages.Add(MakeTab("Product performance", _products));
+        _tabs.TabPages.Add(MakeTab("Support analysis", _support));
+        _tabs.TabPages.Add(MakeTab("Recommended actions", _actions));
+        main.Controls.Add(_tabs);
+        Controls.Add(main); Controls.Add(_kpis); Controls.Add(header);
+    }
+
+    private Control BuildChartsPage()
+    {
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Padding = new Padding(6), BackColor = Color.White };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        for (int i = 0; i < 3; i++) layout.RowStyles.Add(new RowStyle(SizeType.Percent, 33.333f));
+        layout.Controls.Add(ChartCard("Customer growth over time", _growthChart), 0, 0);
+        layout.Controls.Add(ChartCard("Customer segmentation", _segmentChart), 1, 0);
+        layout.Controls.Add(ChartCard("Purchase frequency distribution", _frequencyChart), 0, 1);
+        layout.Controls.Add(ChartCard("Most preferred products", _productsChart), 1, 1);
+        layout.Controls.Add(ChartCard("Retention vs. customer loss", _retentionChart), 0, 2);
+        layout.Controls.Add(ChartCard("Customer support analysis", _supportChart), 1, 2);
+        return layout;
+    }
+
+    private static Control ChartCard(string title, Control chart)
+    {
+        var card = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(8), Margin = new Padding(5), BorderStyle = BorderStyle.FixedSingle };
+        card.Controls.Add(chart); card.Controls.Add(new Label { Text = title, Dock = DockStyle.Top, Height = 24, Font = new Font("Segoe UI", 9, FontStyle.Bold), ForeColor = Color.FromArgb(75, 48, 30) });
+        return card;
+    }
+
+    private static TabPage MakeTab(string name, Control grid)
+    {
+        var page = new TabPage(name) { BackColor = Color.White, Padding = new Padding(8) };
+        page.Controls.Add(grid); return page;
+    }
+
+    private static Button MakeButton(string text, EventHandler click)
+    {
+        var b = new Button { Text = text, AutoSize = true, Height = 30, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(111, 72, 42), ForeColor = Color.White, Padding = new Padding(10, 2, 10, 2) };
+        b.FlatAppearance.BorderSize = 0; b.Click += click; return b;
+    }
+
+    private static DataGridView MakeGrid() => new()
+    {
+        Dock = DockStyle.Fill,
+        ReadOnly = true,
+        AllowUserToAddRows = false,
+        AllowUserToDeleteRows = false,
+        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+        SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+        MultiSelect = false,
+        RowHeadersVisible = false,
+        BackgroundColor = Color.White,
+        BorderStyle = BorderStyle.None,
+        EnableHeadersVisualStyles = false,
+        ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle { BackColor = Color.FromArgb(238, 230, 220), ForeColor = Color.FromArgb(65, 45, 30), Font = new Font("Segoe UI", 9, FontStyle.Bold) },
+        DefaultCellStyle = new DataGridViewCellStyle { Font = new Font("Segoe UI", 9), SelectionBackColor = Color.FromArgb(245, 220, 185), SelectionForeColor = Color.Black }
+    };
+
+    public void SelectAnalysisTab(int index)
+    {
+        if (_tabs.TabPages.Count == 0) return;
+        _tabs.SelectedIndex = Math.Max(0, Math.Min(index, _tabs.TabPages.Count - 1));
+    }
+
+    public void ApplyCustomerFilter(string filter)
+    {
+        if (_data == null) return;
+        var rows = _data.AllCustomerDetails.AsEnumerable();
+        if (filter.Equals("vip", StringComparison.OrdinalIgnoreCase))
+            rows = rows.Where(x => x.Segment.Equals("VIP", StringComparison.OrdinalIgnoreCase) || x.Segment.Equals("High-Value", StringComparison.OrdinalIgnoreCase));
+        else if (filter.Equals("inactive", StringComparison.OrdinalIgnoreCase))
+            rows = rows.Where(x => x.DaysSinceLastPurchase >= _data.InactivityThresholdDays);
+        _customers.DataSource = rows.Select(x => new { x.CustomerId, Customer = x.CustomerName, x.EmailAddress, x.Segment, Purchases = x.PurchaseCount, TotalSpent = x.TotalSpent, LastPurchase = x.LastPurchaseDate, DaysInactive = x.DaysSinceLastPurchase }).ToList();
+        _tabs.SelectedIndex = 2;
+    }
+
+    public async Task ReloadAsync()
+    {
+        if (_from.Value.Date > _to.Value.Date) { MessageBox.Show("The From date must be on or before the To date.", "Invalid date range", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        _status.Text = "Loading BI data...";
+        try
+        {
+            _data = await _api.GetComprehensiveBiDashboardAsync(_from.Value.Date, _to.Value.Date, (int)_inactiveDays.Value);
+            var periodDays = Math.Max(1, (_to.Value.Date - _from.Value.Date).Days + 1);
+            var previousTo = _from.Value.Date.AddDays(-1);
+            var previousFrom = previousTo.AddDays(-periodDays + 1);
+            _previousData = await _api.GetComprehensiveBiDashboardAsync(previousFrom, previousTo, (int)_inactiveDays.Value);
+            RenderKpis(); RenderSegments(); RenderCustomers(); RenderProducts(); RenderSupport(); RenderActions(); RenderCharts();
+            _status.Text = $"Period: {_data.FromDate:d} – {_data.ToDate:d}  |  Inactivity threshold: {_data.InactivityThresholdDays} days";
+        }
+        catch (Exception ex) { _status.Text = "Unable to load analysis"; MessageBox.Show(ex.Message, "BI Analytics", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+    }
+
+    private void RenderKpis()
+    {
+        _kpis.Controls.Clear(); if (_data == null) return;
+        AddKpi("TOTAL CUSTOMERS", _data.TotalCustomers.ToString("N0"), "All active customer records", _previousData?.TotalCustomers, _data.TotalCustomers);
+        AddKpi("NEW CUSTOMERS", _data.NewCustomers.ToString("N0"), "New in selected period", _previousData?.NewCustomers, _data.NewCustomers);
+        AddKpi("REPEAT CUSTOMERS", _data.RepeatCustomers.ToString("N0"), "Customers with repeat purchases", _previousData?.RepeatCustomers, _data.RepeatCustomers);
+        AddKpi("RETENTION RATE", $"{_data.CustomerRetentionRate:N1}%", "Retained customer share", _previousData?.CustomerRetentionRate, _data.CustomerRetentionRate, "pp");
+        AddKpi("INACTIVE CUSTOMERS", _data.InactiveCustomers.ToString("N0"), $"No recent purchase: {_data.InactivityThresholdDays}+ days", _previousData?.InactiveCustomers, _data.InactiveCustomers);
+        AddKpi("AVG. PURCHASE FREQUENCY", _data.AveragePurchaseFrequency.ToString("N2"), "Purchases per customer", _previousData?.AveragePurchaseFrequency, _data.AveragePurchaseFrequency);
+    }
+
+    private void AddKpi(string heading, string value, string note, decimal? previous, decimal current, string unit = "")
+    {
+        var comparison = previous.HasValue ? $"Previous period: {(current - previous.Value >= 0 ? "+" : "")}{(current - previous.Value):N1}{unit}" : "Previous-period comparison unavailable";
+        var card = new Panel { Width = 190, Height = 88, BackColor = Color.White, Margin = new Padding(5), Padding = new Padding(10), BorderStyle = BorderStyle.FixedSingle };
+        card.Controls.Add(new Label { Text = heading, AutoSize = true, ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8, FontStyle.Bold), Location = new Point(9, 7) });
+        card.Controls.Add(new Label { Text = value, AutoSize = true, ForeColor = Color.FromArgb(90, 55, 30), Font = new Font("Segoe UI", 19, FontStyle.Bold), Location = new Point(9, 25) });
+        card.Controls.Add(new Label { Text = note + "  •  " + comparison, AutoSize = false, Width = 170, Height = 30, ForeColor = Color.Gray, Font = new Font("Segoe UI", 7f), Location = new Point(9, 60) });
+        _kpis.Controls.Add(card);
+    }
+
+    private void RenderCharts()
+    {
+        if (_data == null) return;
+        _growthChart.SetData("Customers", _data.CustomerGrowthOverTime.Select(x => (x.Label, x.Value)));
+        _segmentChart.SetData("Customers", _data.CustomerSegmentation.Select(x => (x.Label, x.Value)));
+        _frequencyChart.SetData("Purchases", _data.PurchaseFrequencyDistribution.Select(x => (x.Label, x.Value)));
+        _productsChart.SetData("Revenue", _data.MostPreferredProducts.Select(x => (x.Label, x.Value)));
+        _retentionChart.SetData("Retention %", _data.RetentionVsLossTrend.Select(x => (x.MonthLabel, x.RetentionRatePercent)));
+        _supportChart.SetData("Tickets", _data.SupportAnalysis.Select(x => (x.Label, x.Value)));
+    }
+
+    private void RenderSegments()
+    {
+        if (_data == null) return;
+        _segments.DataSource = _data.CustomerSegmentation.Select(x => new { Segment = x.Label, Customers = x.Value, Detail = x.DetailSummary }).ToList();
+    }
+    private void RenderCustomers()
+    {
+        if (_data == null) return;
+        _customers.DataSource = _data.AllCustomerDetails.Select(x => new { x.CustomerId, Customer = x.CustomerName, x.EmailAddress, x.Segment, Purchases = x.PurchaseCount, TotalSpent = x.TotalSpent, LastPurchase = x.LastPurchaseDate, DaysInactive = x.DaysSinceLastPurchase }).ToList();
+    }
+    private void RenderProducts()
+    {
+        if (_data == null) return;
+        _products.DataSource = _data.ProductDrilldowns.Select(x => new { x.ProductId, Product = x.ProductName, QuantitySold = x.TotalQuantity, Revenue = x.TotalRevenue, PurchaseRecords = x.Purchases.Count }).ToList();
+    }
+    private void RenderSupport()
+    {
+        if (_data == null) return;
+        _support.DataSource = _data.SupportRecords.Select(x => new { x.CustomerSupportId, Customer = x.CustomerName, Type = x.Type, Status = x.Status, Message = x.Message, Created = x.CreatedAt }).ToList();
+    }
+    private void RenderActions()
+    {
+        if (_data == null) return;
+        _actions.Columns.Clear();
+        _actions.DataSource = _data.RecommendedActions.Select(x => new BiActionGridRow
+        {
+            ActionKey = x.ActionKey,
+            Title = x.Title,
+            Finding = x.BiFinding,
+            Recommendation = x.RecommendedAction,
+            Evidence = x.SupportingEvidence,
+            ExpectedOutcome = x.ExpectedOutcome,
+            Status = x.Status
+        }).ToList();
+        var col = new DataGridViewComboBoxColumn { Name = "ActionStatus", HeaderText = "Update status", DataPropertyName = "Status", DataSource = new[] { "Pending", "In Progress", "Completed", "Rejected" }, FlatStyle = FlatStyle.Flat };
+        _actions.Columns.Add(col);
+        if (_actions.Columns.Contains("Status")) _actions.Columns["Status"].Visible = false;
+        _actions.CellValueChanged -= ActionsCellValueChanged;
+        _actions.CellValueChanged += ActionsCellValueChanged;
+        _actions.CurrentCellDirtyStateChanged -= ActionsDirty;
+        _actions.CurrentCellDirtyStateChanged += ActionsDirty;
+        _actions.CellClick -= ActionsCellClick;
+        _actions.CellClick += ActionsCellClick;
+        if (_actions.Columns.Contains("ActionKey")) _actions.Columns["ActionKey"].Visible = false;
+        if (_actions.Columns.Contains("Title"))
+        {
+            _actions.Columns["Title"].HeaderText = "Recommended action (click to read)";
+            _actions.Columns["Title"].DefaultCellStyle.ForeColor = Color.FromArgb(160, 91, 24);
+            _actions.Columns["Title"].DefaultCellStyle.Font = new Font("Segoe UI", 9, FontStyle.Bold);
+        }
+    }
+    private void ActionsCellClick(object? sender, DataGridViewCellEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.ColumnIndex < 0 || _actions.Columns[e.ColumnIndex].Name == "ActionStatus") return;
+        if (_actions.Rows[e.RowIndex].DataBoundItem is not BiActionGridRow action) return;
+        ShowActionDetails(action);
+    }
+
+    private static void ShowActionDetails(BiActionGridRow action)
+    {
+        using var dialog = new Form
+        {
+            Text = "Recommended Action Details",
+            StartPosition = FormStartPosition.CenterParent,
+            Size = new Size(680, 620),
+            MinimumSize = new Size(560, 480),
+            BackColor = Color.FromArgb(248, 246, 242),
+            Font = new Font("Segoe UI", 9)
+        };
+        var header = new Panel { Dock = DockStyle.Top, Height = 76, Padding = new Padding(20, 12, 20, 8), BackColor = Color.White };
+        header.Controls.Add(new Label { Text = action.Title, Dock = DockStyle.Top, Height = 34, Font = new Font("Segoe UI", 15, FontStyle.Bold), ForeColor = Color.FromArgb(75, 48, 30), AutoEllipsis = true });
+        header.Controls.Add(new Label { Text = "Current status: " + action.Status, Dock = DockStyle.Bottom, Height = 22, ForeColor = Color.FromArgb(145, 94, 35), Font = new Font("Segoe UI", 9, FontStyle.Bold) });
+        var body = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(20), BackColor = Color.FromArgb(248, 246, 242) };
+        AddDetailSection(body, "BI FINDING", action.Finding);
+        AddDetailSection(body, "SUPPORTING EVIDENCE", action.Evidence);
+        AddDetailSection(body, "RECOMMENDED ACTION", action.Recommendation);
+        AddDetailSection(body, "EXPECTED OUTCOME", action.ExpectedOutcome);
+        var footer = new Panel { Dock = DockStyle.Bottom, Height = 54, Padding = new Padding(12) };
+        var close = new Button { Text = "Close", Width = 100, Height = 32, Dock = DockStyle.Right, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(111, 72, 42), ForeColor = Color.White };
+        close.FlatAppearance.BorderSize = 0; close.Click += (_, _) => dialog.Close(); footer.Controls.Add(close);
+        dialog.Controls.Add(body); dialog.Controls.Add(footer); dialog.Controls.Add(header);
+        dialog.ShowDialog();
+    }
+
+    private static void AddDetailSection(FlowLayoutPanel host, string heading, string? value)
+    {
+        var section = new Panel { Width = 590, Height = 104, Margin = new Padding(0, 0, 0, 12), BackColor = Color.White, Padding = new Padding(14), BorderStyle = BorderStyle.FixedSingle };
+        section.Controls.Add(new Label { Text = heading, Dock = DockStyle.Top, Height = 22, Font = new Font("Segoe UI", 8, FontStyle.Bold), ForeColor = Color.FromArgb(145, 94, 35) });
+        section.Controls.Add(new Label { Text = string.IsNullOrWhiteSpace(value) ? "No details provided." : value, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 9), ForeColor = Color.FromArgb(65, 52, 42), AutoSize = false });
+        host.Controls.Add(section);
+    }
+
+    private void ActionsDirty(object? sender, EventArgs e) { if (_actions.IsCurrentCellDirty) _actions.CommitEdit(DataGridViewDataErrorContexts.Commit); }
+    private async void ActionsCellValueChanged(object? sender, DataGridViewCellEventArgs e)
+    {
+        if (e.RowIndex < 0 || _data == null || e.ColumnIndex != _actions.Columns["ActionStatus"].Index) return;
+        var key = Convert.ToString(_actions.Rows[e.RowIndex].Cells["ActionKey"].Value) ?? "";
+        var status = Convert.ToString(_actions.Rows[e.RowIndex].Cells["ActionStatus"].Value) ?? "Pending";
+        try { await _api.UpdateBiActionStatusAsync(key, status); var item = _data.RecommendedActions.FirstOrDefault(x => x.ActionKey == key); if (item != null) item.Status = status; }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "Update recommendation", MessageBoxButtons.OK, MessageBoxIcon.Error); await ReloadAsync(); }
+    }
+}
+
+
+internal sealed class SimpleBiChart : Panel
+{
+    private readonly List<(string Label, decimal Value)> _items = new();
+    private string _seriesName = "Value";
+    public SimpleBiChart() { DoubleBuffered = true; BackColor = Color.White; ResizeRedraw = true; }
+    public void SetData(string seriesName, IEnumerable<(string Label, decimal Value)> values)
+    {
+        _seriesName = seriesName; _items.Clear(); _items.AddRange(values.Take(12)); Invalidate();
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var area = new Rectangle(42, 8, Math.Max(10, Width - 56), Math.Max(10, Height - 48));
+        using var axis = new Pen(Color.LightGray, 1); g.DrawLine(axis, area.Left, area.Bottom, area.Right, area.Bottom);
+        if (_items.Count == 0) { TextRenderer.DrawText(g, "No data for selected period", Font, area, Color.Gray, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter); return; }
+        var max = Math.Max(1m, _items.Max(x => x.Value));
+        var slot = (float)area.Width / _items.Count; var barWidth = Math.Max(8f, slot * .58f);
+        using var brush = new SolidBrush(Color.FromArgb(177, 112, 62)); using var valueBrush = new SolidBrush(Color.FromArgb(70, 55, 42));
+        for (int i = 0; i < _items.Count; i++)
+        {
+            var item = _items[i]; var h = (float)(item.Value / max) * (area.Height - 18); var x = area.Left + i * slot + (slot - barWidth) / 2f; var y = area.Bottom - h;
+            g.FillRectangle(brush, x, y, barWidth, h);
+            var valueText = item.Value.ToString("0.##");
+            TextRenderer.DrawText(g, valueText, new Font("Segoe UI", 7), new Rectangle((int)x - 6, Math.Max(0, (int)y - 16), (int)barWidth + 12, 16), valueBrush.Color, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+            var label = item.Label.Length > 11 ? item.Label[..11] : item.Label;
+            TextRenderer.DrawText(g, label, new Font("Segoe UI", 7), new Rectangle((int)(area.Left + i * slot - 4), area.Bottom + 3, (int)slot + 8, 30), Color.DimGray, TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak);
+        }
+        TextRenderer.DrawText(g, _seriesName, new Font("Segoe UI", 7, FontStyle.Italic), new Rectangle(0, 0, 40, 16), Color.Gray, TextFormatFlags.Right);
+    }
+}
+
+
+internal sealed class BiActionGridRow
+{
+    public string ActionKey { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string Finding { get; set; } = string.Empty;
+    public string Recommendation { get; set; } = string.Empty;
+    public string Evidence { get; set; } = string.Empty;
+    public string ExpectedOutcome { get; set; } = string.Empty;
+    public string Status { get; set; } = "Pending";
+}

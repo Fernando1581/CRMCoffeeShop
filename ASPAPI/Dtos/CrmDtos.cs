@@ -22,6 +22,7 @@ public class CustomerRequest
     [MaxLength(100)] public string? MiddleName { get; set; }
     [Required, MaxLength(100)] public string LastName { get; set; } = string.Empty;
     [Required, EmailAddress, MaxLength(256)] public string EmailAddress { get; set; } = string.Empty;
+    public bool EmailConsent { get; set; } = false;
 }
 
 // ---------- Products ----------
@@ -44,6 +45,7 @@ public class PurchaseItemRequest
 public class PurchaseRequest
 {
     public int CustomerId { get; set; }
+    public int? PromotionId { get; set; }
     public string PaymentMethod { get; set; } = "Cash";
     [MaxLength(500)] public string? PaymentNotes { get; set; }
     [MinLength(1)] public List<PurchaseItemRequest> PurchaseItems { get; set; } = new();
@@ -61,6 +63,9 @@ public class PurchaseLineDto
 public class PurchaseDto
 {
     public int PurchaseId { get; set; }
+    public int? PromotionId { get; set; }
+    public decimal DiscountAmount { get; set; }
+    public decimal SubtotalBeforeDiscount { get; set; }
     public int CustomerId { get; set; }
     public string CustomerName { get; set; } = string.Empty;
     public string ItemsSummary { get; set; } = string.Empty;

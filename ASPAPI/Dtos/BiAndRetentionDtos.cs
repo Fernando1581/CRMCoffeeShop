@@ -62,13 +62,16 @@ public class BiRecommendedActionDto
     public string BiFinding { get; set; } = string.Empty;
     public string RecommendedAction { get; set; } = string.Empty;
     public string Reason { get; set; } = string.Empty;
-    public string Status { get; set; } = "Pending"; // Pending, In Progress, Completed
-    public string DrilldownType { get; set; } = string.Empty; // InactiveCustomers, RepeatCustomers, Complaints, TopProducts
+    public string SupportingEvidence { get; set; } = string.Empty;
+    public string ExpectedOutcome { get; set; } = string.Empty;
+    public string Status { get; set; } = "Pending";
+    public string DrilldownType { get; set; } = string.Empty;
 }
 
 public class UpdateBiActionStatusRequest
 {
-    [Required] public string Status { get; set; } = "Pending";
+    [Required]
+    public string Status { get; set; } = "Pending";
 }
 
 public class ComprehensiveBiDashboardDto
@@ -77,46 +80,39 @@ public class ComprehensiveBiDashboardDto
     public int InactivityThresholdDays { get; set; } = 30;
     public DateTime FromDate { get; set; }
     public DateTime ToDate { get; set; }
-
-    // 6 Core KPIs
     public int TotalCustomers { get; set; }
     public int NewCustomers { get; set; }
     public int RepeatCustomers { get; set; }
     public decimal CustomerRetentionRate { get; set; }
     public int InactiveCustomers { get; set; }
     public decimal AveragePurchaseFrequency { get; set; }
-
-    // KPI Drilldown Lists
     public List<BiCustomerDetailDto> AllCustomerDetails { get; set; } = new();
     public List<BiCustomerDetailDto> NewCustomerDetails { get; set; } = new();
     public List<BiCustomerDetailDto> RepeatCustomerDetails { get; set; } = new();
     public List<BiCustomerDetailDto> RetainedCustomerDetails { get; set; } = new();
     public List<BiCustomerDetailDto> InactiveCustomerDetails { get; set; } = new();
     public List<BiCustomerDetailDto> NeverPurchasedDetails { get; set; } = new();
-
-    // 6 Graphs
     public List<ChartPointDto> CustomerGrowthOverTime { get; set; } = new();
     public List<ChartPointDto> CustomerSegmentation { get; set; } = new();
     public List<ChartPointDto> PurchaseFrequencyDistribution { get; set; } = new();
     public List<ChartPointDto> MostPreferredProducts { get; set; } = new();
     public List<BiRetentionTrendPointDto> RetentionVsLossTrend { get; set; } = new();
     public List<ChartPointDto> SupportAnalysis { get; set; } = new();
-
-    // Graph Drilldown Collections
     public List<BiProductDrilldownDto> ProductDrilldowns { get; set; } = new();
     public List<BiSupportRecordDto> SupportRecords { get; set; } = new();
-
-    // Recommended Actions
     public List<BiRecommendedActionDto> RecommendedActions { get; set; } = new();
 }
 
-// ---------- Retention Management DTOs ----------
 public class LoyaltyRewardRequest
 {
-    [Required, MaxLength(200)] public string RewardName { get; set; } = string.Empty;
-    [MaxLength(500)] public string Description { get; set; } = string.Empty;
-    [Range(1, 100_000)] public int PointsRequired { get; set; }
-    [Required, MaxLength(100)] public string RewardValueDisplay { get; set; } = string.Empty;
+    [Required, MaxLength(200)]
+    public string RewardName { get; set; } = string.Empty;
+    [MaxLength(500)]
+    public string Description { get; set; } = string.Empty;
+    [Range(1, 100_000)]
+    public int PointsRequired { get; set; }
+    [Required, MaxLength(100)]
+    public string RewardValueDisplay { get; set; } = string.Empty;
     public bool IsActive { get; set; } = true;
 }
 
@@ -140,11 +136,22 @@ public class RewardRedemptionDto
 
 public class SegmentPromotionRequest
 {
-    [Required, MaxLength(200)] public string PromoName { get; set; } = string.Empty;
-    [MaxLength(500)] public string Description { get; set; } = string.Empty;
-    [Required, MaxLength(100)] public string DiscountDisplay { get; set; } = string.Empty;
-    [Range(0, 100)] public decimal DiscountPercent { get; set; }
-    [Required] public string TargetSegment { get; set; } = "All"; // All, New, Regular, High-Value, Inactive
+    [Required, MaxLength(200)]
+    public string PromoName { get; set; } = string.Empty;
+    [MaxLength(500)]
+    public string Description { get; set; } = string.Empty;
+    [Required, MaxLength(1000)]
+    public string ReasonForCreation { get; set; } = string.Empty;
+    [MaxLength(2000)]
+    public string SupportingEvidence { get; set; } = string.Empty;
+    [MaxLength(1000)]
+    public string? StrategicObjective { get; set; }
+    [Required, MaxLength(100)]
+    public string DiscountDisplay { get; set; } = string.Empty;
+    [Range(0, 100)]
+    public decimal DiscountPercent { get; set; }
+    [Required]
+    public string TargetSegment { get; set; } = "All";
     public DateTime StartDate { get; set; } = DateTime.UtcNow.Date;
     public DateTime EndDate { get; set; } = DateTime.UtcNow.Date.AddDays(30);
     public bool IsActive { get; set; } = true;
@@ -156,16 +163,20 @@ public class SegmentPromotionDto
     public int PromotionId { get; set; }
     public string PromoName { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
+    public string ReasonForCreation { get; set; } = string.Empty;
+    public string SupportingEvidence { get; set; } = string.Empty;
+    public string StrategicObjective { get; set; } = string.Empty;
     public string DiscountDisplay { get; set; } = string.Empty;
     public decimal DiscountPercent { get; set; }
     public string TargetSegment { get; set; } = "All";
     public DateTime StartDate { get; set; }
     public DateTime EndDate { get; set; }
     public bool IsActive { get; set; } = true;
-    public string ComputedStatus { get; set; } = "Active"; // Active, Scheduled, Inactive, Expired
+    public string ComputedStatus { get; set; } = "Active";
     public int TargetedCustomerCount { get; set; }
     public int ConvertedPurchaseCount { get; set; }
     public decimal ConversionRatePercent { get; set; }
+    public string AttributionNote { get; set; } = "Post-assignment purchase timing is not proof of campaign causation.";
     public List<PromotionParticipantDto> Participants { get; set; } = new();
 }
 
@@ -185,6 +196,7 @@ public class RetentionCustomerDto
     public string FullName { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
     public int LoyaltyPoints { get; set; }
+    public int RewardsReceivedCount { get; set; }
     public int VisitCount { get; set; }
     public decimal TotalSpent { get; set; }
     public int MonthlyCoffeeCount { get; set; }
@@ -193,16 +205,21 @@ public class RetentionCustomerDto
     public int DaysSinceLastPurchase { get; set; }
     public bool IsLoyalVip { get; set; }
     public bool IsInactive { get; set; }
+    public bool IsFrequent { get; set; }
+    public int RecentPurchaseCount { get; set; }
+    public double? AverageDaysBetweenPurchases { get; set; }
     public string SegmentTag { get; set; } = "Regular";
-    public int RewardsReceivedCount { get; set; }
 }
 
 public class RetentionCatalogItemDto
 {
-    public string SourceType { get; set; } = "Promotion"; // Promotion | LoyaltyReward
+    public string SourceType { get; set; } = "Promotion";
     public int ItemId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
+    public string ReasonForCreation { get; set; } = string.Empty;
+    public string SupportingEvidence { get; set; } = string.Empty;
+    public string StrategicObjective { get; set; } = string.Empty;
     public string OfferDisplay { get; set; } = string.Empty;
     public string TargetSegment { get; set; } = "All";
     public int PointsRequired { get; set; }
@@ -210,7 +227,7 @@ public class RetentionCatalogItemDto
     public DateTime? StartDate { get; set; }
     public DateTime? EndDate { get; set; }
     public bool IsActive { get; set; }
-    public string ComputedStatus { get; set; } = "Active"; // Active, Inactive, Scheduled, Expired
+    public string ComputedStatus { get; set; } = "Active";
     public bool IsUsable { get; set; }
     public int IssuedCount { get; set; }
     public int ConvertedCount { get; set; }
@@ -219,17 +236,12 @@ public class RetentionCatalogItemDto
 
 public class IssueRewardRequest
 {
-    [MinLength(1, ErrorMessage = "At least one customer must be selected.")]
-    public List<int> CustomerIds { get; set; } = new();
-
     [Required]
-    public string SourceType { get; set; } = "Promotion"; // Promotion | LoyaltyReward
-
-    [Range(1, int.MaxValue, ErrorMessage = "Please select an active reward or promotion.")]
+    public List<int> CustomerIds { get; set; } = new();
+    [Required]
+    public string SourceType { get; set; } = "Promotion";
     public int ItemId { get; set; }
-
-    [Required(ErrorMessage = "Reason is required before sending a reward.")]
-    [MaxLength(500)]
+    [Required, MaxLength(500)]
     public string Reason { get; set; } = string.Empty;
 }
 
@@ -239,14 +251,18 @@ public class RewardAuditRecordDto
     public int CustomerId { get; set; }
     public string CustomerName { get; set; } = string.Empty;
     public int RewardId { get; set; }
-    public string RewardType { get; set; } = string.Empty; // Promotion | Loyalty Reward
+    public string RewardType { get; set; } = string.Empty;
     public string RewardName { get; set; } = string.Empty;
     public string RewardDisplay { get; set; } = string.Empty;
     public string Reason { get; set; } = string.Empty;
+    public string Action { get; set; } = string.Empty;
+    public string? PreviousValues { get; set; }
+    public string? UpdatedValues { get; set; }
     public DateTime IssuedAt { get; set; }
     public string IssuedBy { get; set; } = string.Empty;
     public string ActorRole { get; set; } = string.Empty;
     public string Status { get; set; } = "Issued";
+    public string IssuedAtDisplay => IssuedAt.ToLocalTime().ToString("yyyy-MM-dd hh:mm tt");
 }
 
 public class IssueRewardResultDto
@@ -257,7 +273,6 @@ public class IssueRewardResultDto
     public List<RewardAuditRecordDto> Records { get; set; } = new();
 }
 
-// ---------- Reports DTOs ----------
 public class ReportKpiDto
 {
     public string Title { get; set; } = string.Empty;
@@ -295,4 +310,10 @@ public class GeneratedReportDto
     public List<string> Columns { get; set; } = new();
     public List<Dictionary<string, string>> Rows { get; set; } = new();
     public List<string> RowKeys { get; set; } = new();
+}
+
+public class ArchivePromotionRequest
+{
+    [MaxLength(500)]
+    public string? Reason { get; set; }
 }

@@ -69,9 +69,9 @@ namespace ManagerUI.UI.Admin
             };
             _cmbReportType.Items.AddRange(new object[]
             {
-                "Customer Loyalty & Retention Report",
-                "Rewards & Promotions Issuance Report",
-                "Promotions & Loyalty Campaigns Report",
+                "Customer Retention Report",
+                "Promotions Issuance Report",
+                "Promotions Performance Report",
                 "Customer Activity Report",
                 "Purchase and Sales Report",
                 "Customer Support & Resolution Report"
@@ -344,7 +344,7 @@ namespace ManagerUI.UI.Admin
             if (refreshFilterOptions)
                 await LoadFilterOptionsAsync();
 
-            string selectedReport = _cmbReportType.SelectedItem?.ToString() ?? "Customer Loyalty & Retention Report";
+            string selectedReport = _cmbReportType.SelectedItem?.ToString() ?? "Customer Retention Report";
             DateTime fromDate = _dtpFrom.Value.Date;
             DateTime toDate = _dtpTo.Value.Date;
 
@@ -500,7 +500,7 @@ namespace ManagerUI.UI.Admin
             if (rowIdx < 0 || rowIdx >= _currentTable.Rows.Count)
                 rowIdx = 0;
 
-            string reportType = _cmbReportType.SelectedItem?.ToString() ?? "Customer Loyalty & Retention Report";
+            string reportType = _cmbReportType.SelectedItem?.ToString() ?? "Customer Retention Report";
             string recordKey = rowIdx < _currentRowKeys.Count ? _currentRowKeys[rowIdx] : string.Empty;
 
             if (string.IsNullOrWhiteSpace(recordKey))

@@ -45,11 +45,11 @@ namespace ManagerUI.UI.Manager
             _cmbReportType.Items.AddRange(new object[]
             {
                 "Purchase and Sales Report",
-                "Customer Loyalty & Retention Report",
+                "Customer Retention Report",
                 "Payment Methods & Revenue Report",
                 "Products Catalog & Menu Report",
                 "Customer Support & Resolution Report",
-                "Promotions & Loyalty Campaigns Report"
+                "Promotions Performance Report"
             });
             _cmbReportType.SelectedIndex = 0;
             _cmbReportType.SelectedIndexChanged += async (_, _) => await ReloadAsync();
@@ -244,30 +244,29 @@ namespace ManagerUI.UI.Manager
             {
                 switch (selectedReport)
                 {
-                    case "Customer Loyalty & Retention Report":
+                    case "Customer Retention Report":
                         {
                             var customers = await _apiService.GetCustomersListAsync();
                             int totalCust = customers.Count;
-                            int vipCount = customers.Count(c => c.IsLoyalVip);
+                            int highValueCount = customers.Count(c => string.Equals(c.SegmentTag, "High-Value", StringComparison.OrdinalIgnoreCase));
                             int inactiveCount = customers.Count(c => c.IsInactive);
-                            int totalPoints = customers.Sum(c => c.LoyaltyPoints);
+                            int neverPurchasedCount = customers.Count(c => string.Equals(c.SegmentTag, "Never Purchased", StringComparison.OrdinalIgnoreCase));
 
                             SetKpis(
                                 ("TOTAL CUSTOMERS", totalCust.ToString("N0")),
-                                ("LOYAL VIP MEMBERS", vipCount.ToString("N0")),
+                                ("HIGH-VALUE CUSTOMERS", highValueCount.ToString("N0")),
                                 ("INACTIVE AT-RISK", inactiveCount.ToString("N0")),
-                                ("TOTAL LOYALTY POINTS", totalPoints.ToString("N0")));
+                                ("NEVER PURCHASED", neverPurchasedCount.ToString("N0")));
 
-                            _currentSummaryLine = $"{selectedReport} ({tenant}) — {totalCust} customers | {vipCount} VIPs | {inactiveCount} Inactive | {totalPoints:N0} total points";
+                            _currentSummaryLine = $"{selectedReport} ({tenant}) — {totalCust} customers | {highValueCount} High-Value | {inactiveCount} Inactive | {neverPurchasedCount} Never Purchased";
 
                             dt.Columns.Add("Customer ID", typeof(int));
                             dt.Columns.Add("Customer Name", typeof(string));
                             dt.Columns.Add("Segment", typeof(string));
-                            dt.Columns.Add("Loyalty Points", typeof(int));
                             dt.Columns.Add("Last Activity", typeof(string));
 
-                            foreach (var c in customers.OrderByDescending(x => x.LoyaltyPoints))
-                                dt.Rows.Add(c.CustomerId, c.FullName, c.SegmentTag, c.LoyaltyPoints, c.LastActivityDisplay);
+                            foreach (var c in customers.OrderBy(x => x.FullName))
+                                dt.Rows.Add(c.CustomerId, c.FullName, c.SegmentTag, c.LastActivityDisplay);
                             break;
                         }
 
@@ -359,7 +358,7 @@ namespace ManagerUI.UI.Manager
                             break;
                         }
 
-                    case "Promotions & Loyalty Campaigns Report":
+                    case "Promotions Performance Report":
                         {
                             var promos = await _apiService.GetPromotionsNormalizedAsync();
                             int active = promos.Count(p => p.Status.Equals("Active", StringComparison.OrdinalIgnoreCase));

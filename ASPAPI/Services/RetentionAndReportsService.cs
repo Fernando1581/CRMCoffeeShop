@@ -7,6 +7,7 @@ using CRMCoffeeShop.api.Dtos;
 using CRMCoffeeShop.domain.entities;
 using CRMCoffeeShop.infrastructure.data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 namespace CRMCoffeeShop.api.Services
 {
@@ -19,6 +20,7 @@ namespace CRMCoffeeShop.api.Services
         Task<List<SegmentPromotionDto>> GetSegmentPromotionsAsync();
         Task<SegmentPromotionDto> CreateSegmentPromotionAsync(SegmentPromotionRequest request);
         Task<SegmentPromotionDto> UpdateSegmentPromotionAsync(int id, SegmentPromotionRequest request);
+        Task<bool> ArchiveSegmentPromotionAsync(int id, string? reason = null);
         Task<List<BiCustomerDetailDto>> GetInactiveCustomersAsync();
         Task<SegmentPromotionDto> CreateReengagementCampaignAsync(SegmentPromotionRequest request);
         Task<List<RetentionCustomerDto>> GetRetentionCustomersAsync();
@@ -55,6 +57,8 @@ namespace CRMCoffeeShop.api.Services
     {
         private readonly ITenantContextProvider _tenantProvider;
         private readonly IBiAnalyticsService _biService;
+        private readonly ICustomerSegmentationService _segmentationService;
+        private readonly IConfiguration _configuration;
 
         private sealed class RewardAuditSnapshot
         {
@@ -68,10 +72,12 @@ namespace CRMCoffeeShop.api.Services
             public string Status { get; set; } = "Issued";
         }
 
-        public RetentionService(ITenantContextProvider tenantProvider, IBiAnalyticsService biService)
+        public RetentionService(ITenantContextProvider tenantProvider, IBiAnalyticsService biService, ICustomerSegmentationService segmentationService, IConfiguration configuration)
         {
             _tenantProvider = tenantProvider;
             _biService = biService;
+            _segmentationService = segmentationService;
+            _configuration = configuration;
         }
 
         public async Task<List<LoyaltyReward>> GetRewardsAsync()
@@ -105,11 +111,20 @@ namespace CRMCoffeeShop.api.Services
                 throw new InvalidOperationException($"A loyalty reward named '{normalizedName}' already exists. Please edit the existing record instead of creating a duplicate.");
 
             LoyaltyReward reward;
+            string? previousValues = null;
 
             if (isUpdate)
             {
                 reward = await db.LoyaltyRewards.FindAsync(id!.Value)
                          ?? throw new InvalidOperationException("Loyalty reward not found.");
+                previousValues = JsonSerializer.Serialize(new
+                {
+                    reward.RewardName,
+                    reward.Description,
+                    reward.PointsRequired,
+                    reward.RewardValueDisplay,
+                    reward.IsActive
+                });
                 reward.RewardName = normalizedName;
                 reward.Description = request.Description.Trim();
                 reward.PointsRequired = request.PointsRequired;
@@ -144,6 +159,15 @@ namespace CRMCoffeeShop.api.Services
                 EntityName = Truncate(reward.RewardName, 200),
                 Action = isUpdate ? "Updated" : "Created",
                 Reason = Truncate($"{(isUpdate ? "Updated" : "Created")} loyalty reward ({reward.PointsRequired} pts -> {reward.RewardValueDisplay}) [{(reward.IsActive ? "Active" : "Inactive")}]", 500),
+                PreviousValues = previousValues,
+                UpdatedValues = JsonSerializer.Serialize(new
+                {
+                    reward.RewardName,
+                    reward.Description,
+                    reward.PointsRequired,
+                    reward.RewardValueDisplay,
+                    reward.IsActive
+                }),
                 PerformedBy = Truncate(_tenantProvider.CurrentActor, 100),
                 ActorRole = _tenantProvider.CurrentRole,
                 PerformedAt = DateTime.UtcNow
@@ -261,7 +285,7 @@ namespace CRMCoffeeShop.api.Services
                 .Where(p => !p.IsArchived)
                 .ToListAsync();
 
-            var today = DateTime.UtcNow.Date;
+            var today = DateTime.UtcNow.AddHours(8).Date;
             var result = new List<SegmentPromotionDto>();
 
             foreach (var p in promos)
@@ -302,6 +326,9 @@ namespace CRMCoffeeShop.api.Services
                     PromotionId = p.PromotionId,
                     PromoName = p.PromoName,
                     Description = p.Description,
+                    ReasonForCreation = p.ReasonForCreation,
+                    SupportingEvidence = p.SupportingEvidence,
+                    StrategicObjective = p.StrategicObjective,
                     DiscountDisplay = p.DiscountDisplay,
                     DiscountPercent = p.DiscountPercent,
                     TargetSegment = string.IsNullOrWhiteSpace(p.TargetSegment) ? "All" : p.TargetSegment,
@@ -342,6 +369,9 @@ namespace CRMCoffeeShop.api.Services
             {
                 PromoName = normalizedName,
                 Description = request.Description.Trim(),
+                ReasonForCreation = request.ReasonForCreation.Trim(),
+                SupportingEvidence = request.SupportingEvidence.Trim(),
+                StrategicObjective = string.IsNullOrWhiteSpace(request.StrategicObjective) ? null : request.StrategicObjective.Trim(),
                 DiscountDisplay = request.DiscountDisplay.Trim(),
                 DiscountPercent = request.DiscountPercent,
                 TargetSegment = string.IsNullOrWhiteSpace(request.TargetSegment) ? "All" : request.TargetSegment.Trim(),
@@ -382,7 +412,22 @@ namespace CRMCoffeeShop.api.Services
                 EntityId = promo.PromotionId,
                 EntityName = Truncate(promo.PromoName, 200),
                 Action = "Created",
-                Reason = Truncate($"Created promotion '{promo.PromoName}' ({promo.DiscountDisplay}) for segment '{promo.TargetSegment}' [{ComputePromotionStatus(promo, DateTime.UtcNow.Date)}]", 500),
+                Reason = Truncate($"Created promotion '{promo.PromoName}' ({promo.DiscountDisplay}) for segment '{promo.TargetSegment}' [{ComputePromotionStatus(promo, DateTime.UtcNow.AddHours(8).Date)}]", 500),
+                UpdatedValues = JsonSerializer.Serialize(new
+                {
+                    promo.PromoName,
+                    promo.Description,
+                    promo.ReasonForCreation,
+                    promo.SupportingEvidence,
+                    promo.StrategicObjective,
+                    promo.DiscountDisplay,
+                    promo.DiscountPercent,
+                    promo.TargetSegment,
+                    promo.StartDate,
+                    promo.EndDate,
+                    promo.IsActive,
+                    AssignedCustomerCount = promo.Assignments.Count
+                }),
                 PerformedBy = Truncate(_tenantProvider.CurrentActor, 100),
                 ActorRole = _tenantProvider.CurrentRole,
                 PerformedAt = DateTime.UtcNow
@@ -413,10 +458,29 @@ namespace CRMCoffeeShop.api.Services
             if (duplicateExists)
                 throw new InvalidOperationException($"Another promotion named '{normalizedName}' already exists.");
 
-            string prevStatus = ComputePromotionStatus(promo, DateTime.UtcNow.Date);
+            string prevStatus = ComputePromotionStatus(promo, DateTime.UtcNow.AddHours(8).Date);
+            string previousValues = JsonSerializer.Serialize(new
+            {
+                promo.PromoName,
+                promo.Description,
+                promo.ReasonForCreation,
+                promo.SupportingEvidence,
+                promo.StrategicObjective,
+                promo.DiscountDisplay,
+                promo.DiscountPercent,
+                promo.TargetSegment,
+                promo.StartDate,
+                promo.EndDate,
+                promo.IsActive,
+                Status = prevStatus
+            });
 
             promo.PromoName = normalizedName;
             promo.Description = request.Description.Trim();
+            promo.ReasonForCreation = request.ReasonForCreation.Trim();
+            promo.SupportingEvidence = request.SupportingEvidence.Trim();
+            if (!string.IsNullOrWhiteSpace(request.StrategicObjective))
+                promo.StrategicObjective = request.StrategicObjective.Trim();
             promo.DiscountDisplay = request.DiscountDisplay.Trim();
             promo.DiscountPercent = request.DiscountPercent;
             promo.TargetSegment = string.IsNullOrWhiteSpace(request.TargetSegment) ? promo.TargetSegment : request.TargetSegment.Trim();
@@ -426,7 +490,33 @@ namespace CRMCoffeeShop.api.Services
             promo.UpdatedAt = DateTime.UtcNow;
             promo.IsSynced = false;
 
-            string newStatus = ComputePromotionStatus(promo, DateTime.UtcNow.Date);
+            var existingAssignments = await db.PromotionAssignments
+                .Where(a => a.PromotionId == promo.PromotionId)
+                .ToListAsync();
+            db.PromotionAssignments.RemoveRange(existingAssignments);
+
+            var requestedIds = (request.SpecificCustomerIds ?? new List<int>()).Distinct().ToList();
+            if (requestedIds.Count > 0)
+            {
+                var validIds = await db.Customers
+                    .Where(c => !c.IsArchived && requestedIds.Contains(c.CustomerId))
+                    .Select(c => c.CustomerId)
+                    .ToListAsync();
+                foreach (var customerId in validIds)
+                {
+                    db.PromotionAssignments.Add(new PromotionAssignment
+                    {
+                        PromotionId = promo.PromotionId,
+                        CustomerId = customerId,
+                        AssignedAt = DateTime.UtcNow,
+                        AssignedBy = _tenantProvider.CurrentActor,
+                        UpdatedAt = DateTime.UtcNow,
+                        IsSynced = false
+                    });
+                }
+            }
+
+            string newStatus = ComputePromotionStatus(promo, DateTime.UtcNow.AddHours(8).Date);
 
             db.AuditLogs.Add(new AuditLog
             {
@@ -436,6 +526,22 @@ namespace CRMCoffeeShop.api.Services
                 EntityName = Truncate(promo.PromoName, 200),
                 Action = "Updated",
                 Reason = Truncate($"Updated promotion '{promo.PromoName}' ({prevStatus} -> {newStatus})", 500),
+                PreviousValues = previousValues,
+                UpdatedValues = JsonSerializer.Serialize(new
+                {
+                    promo.PromoName,
+                    promo.Description,
+                    promo.ReasonForCreation,
+                    promo.SupportingEvidence,
+                    promo.StrategicObjective,
+                    promo.DiscountDisplay,
+                    promo.DiscountPercent,
+                    promo.TargetSegment,
+                    promo.StartDate,
+                    promo.EndDate,
+                    promo.IsActive,
+                    Status = newStatus
+                }),
                 PerformedBy = Truncate(_tenantProvider.CurrentActor, 100),
                 ActorRole = _tenantProvider.CurrentRole,
                 PerformedAt = DateTime.UtcNow
@@ -443,6 +549,59 @@ namespace CRMCoffeeShop.api.Services
 
             await db.SaveChangesAsync();
             return (await GetSegmentPromotionsAsync()).First(x => x.PromotionId == promo.PromotionId);
+        }
+
+        public async Task<bool> ArchiveSegmentPromotionAsync(int id, string? reason = null)
+        {
+            if (_tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
+                throw new UnauthorizedAccessException("Only Managers or Admins can archive promotions.");
+
+            using var db = _tenantProvider.CreateActiveDbContext();
+            var promotion = await db.Promotions.FirstOrDefaultAsync(p => p.PromotionId == id && !p.IsArchived);
+            if (promotion is null) return false;
+
+            var previousValues = JsonSerializer.Serialize(new
+            {
+                promotion.PromoName,
+                promotion.IsActive,
+                promotion.IsArchived,
+                promotion.StartDate,
+                promotion.EndDate,
+                promotion.TargetSegment,
+                promotion.DiscountPercent
+            });
+
+            promotion.IsArchived = true;
+            promotion.IsActive = false;
+            promotion.ArchivedAt = DateTime.UtcNow;
+            promotion.ArchiveReason = string.IsNullOrWhiteSpace(reason) ? "Archived by manager." : reason.Trim();
+            promotion.UpdatedAt = DateTime.UtcNow;
+            promotion.IsSynced = false;
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                TenantCode = _tenantProvider.CurrentTenant,
+                EntityType = "Promotion",
+                EntityId = promotion.PromotionId,
+                EntityName = Truncate(promotion.PromoName, 200),
+                Action = "Archived",
+                Reason = Truncate(promotion.ArchiveReason, 500),
+                PreviousValues = previousValues,
+                UpdatedValues = JsonSerializer.Serialize(new
+                {
+                    promotion.PromoName,
+                    promotion.IsActive,
+                    promotion.IsArchived,
+                    promotion.ArchivedAt,
+                    promotion.ArchiveReason
+                }),
+                PerformedBy = Truncate(_tenantProvider.CurrentActor, 100),
+                ActorRole = _tenantProvider.CurrentRole,
+                PerformedAt = DateTime.UtcNow,
+                SyncId = Guid.NewGuid()
+            });
+            await db.SaveChangesAsync();
+            return true;
         }
 
         public async Task<List<BiCustomerDetailDto>> GetInactiveCustomersAsync()
@@ -479,11 +638,26 @@ namespace CRMCoffeeShop.api.Services
                 .GroupBy(p => p.CustomerId)
                 .ToDictionary(g => g.Key, g => g.ToList());
 
+            var segmentationOptions = _configuration.GetSection("CustomerSegmentation").Get<CustomerSegmentationOptions>()
+                ?? new CustomerSegmentationOptions();
+            var profiles = customers.Select(c =>
+            {
+                byCustomer.TryGetValue(c.CustomerId, out var customerPurchases);
+                customerPurchases ??= new List<Purchase>();
+                return new CustomerPurchaseProfile
+                {
+                    CustomerId = c.CustomerId,
+                    CreatedAt = DateTime.SpecifyKind(c.CreatedAt, DateTimeKind.Utc),
+                    PurchaseDates = customerPurchases.Select(p => p.PurchaseDate).ToArray(),
+                    TotalSpent = customerPurchases.Sum(p => p.TotalAmount)
+                };
+            }).ToList();
+            var segments = _segmentationService.Classify(profiles, now, inactiveThreshold, segmentationOptions);
+
             var assignmentCounts = await db.PromotionAssignments.AsNoTracking()
                 .GroupBy(a => a.CustomerId)
                 .Select(g => new { CustomerId = g.Key, Count = g.Count() })
                 .ToDictionaryAsync(x => x.CustomerId, x => x.Count);
-
             var redemptionCounts = await db.RewardRedemptions.AsNoTracking()
                 .GroupBy(r => r.CustomerId)
                 .Select(g => new { CustomerId = g.Key, Count = g.Count() })
@@ -494,36 +668,18 @@ namespace CRMCoffeeShop.api.Services
             {
                 byCustomer.TryGetValue(c.CustomerId, out var custPurchases);
                 custPurchases ??= new List<Purchase>();
+                segments.TryGetValue(c.CustomerId, out var classification);
 
                 int visitCount = custPurchases.Count;
                 decimal totalSpent = custPurchases.Sum(p => p.TotalAmount);
                 DateTime? lastPurchase = custPurchases.Count > 0 ? custPurchases.Max(p => p.PurchaseDate) : null;
-                int daysSinceLast = lastPurchase.HasValue
-                    ? Math.Max(0, (int)Math.Floor((now.Date - lastPurchase.Value.Date).TotalDays))
-                    : 999;
-
+                int daysSinceLast = classification?.DaysSinceLastPurchase ?? -1;
                 int monthlyItems = custPurchases
                     .Where(p => p.PurchaseDate >= monthStart && p.PurchaseDate < monthEnd)
                     .Sum(p => p.PurchaseItems.Count > 0 ? p.PurchaseItems.Sum(i => i.Quantity) : 1);
 
-                bool isInactive = visitCount > 0 && daysSinceLast > inactiveThreshold;
-                bool isLoyalVip = !isInactive && (monthlyItems >= 10 || visitCount >= 5 || totalSpent >= 50m);
-
-                string segmentTag;
-                if (visitCount == 0)
-                    segmentTag = (now.Date - c.CreatedAt.Date).TotalDays <= inactiveThreshold ? "New" : "Never Purchased";
-                else if (isInactive)
-                    segmentTag = "Inactive";
-                else if (isLoyalVip)
-                    segmentTag = "High-Value";
-                else if (visitCount >= 2)
-                    segmentTag = "Regular";
-                else
-                    segmentTag = "New";
-
                 assignmentCounts.TryGetValue(c.CustomerId, out int promoCount);
                 redemptionCounts.TryGetValue(c.CustomerId, out int rewardCount);
-
                 list.Add(new RetentionCustomerDto
                 {
                     CustomerId = c.CustomerId,
@@ -536,9 +692,12 @@ namespace CRMCoffeeShop.api.Services
                     QualifyingMonthLabel = now.ToString("MMM yyyy"),
                     LastPurchaseDate = lastPurchase,
                     DaysSinceLastPurchase = daysSinceLast,
-                    IsLoyalVip = isLoyalVip,
-                    IsInactive = isInactive,
-                    SegmentTag = segmentTag,
+                    IsLoyalVip = classification?.IsHighValue == true,
+                    IsInactive = classification?.IsInactive == true,
+                    IsFrequent = classification?.IsFrequent == true,
+                    RecentPurchaseCount = classification?.RecentPurchaseCount ?? 0,
+                    AverageDaysBetweenPurchases = classification?.AverageDaysBetweenPurchases,
+                    SegmentTag = classification?.Segment ?? "New",
                     RewardsReceivedCount = promoCount + rewardCount
                 });
             }
@@ -637,7 +796,7 @@ namespace CRMCoffeeShop.api.Services
                 throw new InvalidOperationException("No active customers were found for the selected recipients.");
 
             var now = DateTime.UtcNow;
-            var today = now.Date;
+            var today = now.AddHours(8).Date;
             var actor = Truncate(_tenantProvider.CurrentActor, 100);
             var role = _tenantProvider.CurrentRole;
             var tenant = _tenantProvider.CurrentTenant;
@@ -808,7 +967,7 @@ namespace CRMCoffeeShop.api.Services
             using var db = _tenantProvider.CreateActiveDbContext();
 
             var auditLogs = await db.AuditLogs.AsNoTracking()
-                .Where(a => a.EntityType == "RewardIssuance" || (a.EntityType == "LoyaltyReward" && a.Action == "Redeemed"))
+                .Where(a => a.EntityType == "RewardIssuance" || a.EntityType == "LoyaltyReward" || a.EntityType == "Promotion")
                 .OrderByDescending(a => a.PerformedAt)
                 .ToListAsync();
 
@@ -818,6 +977,29 @@ namespace CRMCoffeeShop.api.Services
 
             foreach (var log in auditLogs)
             {
+                if ((log.EntityType == "LoyaltyReward" || log.EntityType == "Promotion") && log.Action != "Redeemed")
+                {
+                    records.Add(new RewardAuditRecordDto
+                    {
+                        AuditLogId = log.AuditLogId,
+                        CustomerId = 0,
+                        CustomerName = "—",
+                        RewardId = log.EntityId,
+                        RewardType = log.EntityType == "Promotion" ? "Promotion" : "Loyalty Reward",
+                        RewardName = log.EntityName,
+                        RewardDisplay = string.Empty,
+                        Reason = log.Reason,
+                        Action = log.Action,
+                        PreviousValues = log.PreviousValues,
+                        UpdatedValues = log.UpdatedValues,
+                        IssuedAt = log.PerformedAt,
+                        IssuedBy = log.PerformedBy,
+                        ActorRole = log.ActorRole,
+                        Status = log.Action
+                    });
+                    continue;
+                }
+
                 RewardAuditSnapshot? snap = null;
                 if (!string.IsNullOrWhiteSpace(log.UpdatedValues))
                 {
@@ -842,6 +1024,9 @@ namespace CRMCoffeeShop.api.Services
                         RewardName = string.IsNullOrWhiteSpace(snap.RewardName) ? log.EntityName : snap.RewardName,
                         RewardDisplay = snap.RewardDisplay,
                         Reason = log.Reason,
+                        Action = log.Action,
+                        PreviousValues = log.PreviousValues,
+                        UpdatedValues = log.UpdatedValues,
                         IssuedAt = log.PerformedAt,
                         IssuedBy = log.PerformedBy,
                         ActorRole = log.ActorRole,
@@ -869,6 +1054,9 @@ namespace CRMCoffeeShop.api.Services
                         RewardName = rewardName,
                         RewardDisplay = string.Empty,
                         Reason = log.Reason,
+                        Action = log.Action,
+                        PreviousValues = log.PreviousValues,
+                        UpdatedValues = log.UpdatedValues,
                         IssuedAt = log.PerformedAt,
                         IssuedBy = log.PerformedBy,
                         ActorRole = log.ActorRole,
@@ -898,6 +1086,7 @@ namespace CRMCoffeeShop.api.Services
                     RewardName = a.Promotion?.PromoName ?? $"Promotion #{a.PromotionId}",
                     RewardDisplay = a.Promotion?.DiscountDisplay ?? string.Empty,
                     Reason = $"Assigned via {(a.Promotion?.TargetSegment ?? "segment")} promotion campaign",
+                    Action = "Assigned",
                     IssuedAt = a.AssignedAt,
                     IssuedBy = string.IsNullOrWhiteSpace(a.AssignedBy) ? "System" : a.AssignedBy,
                     ActorRole = "Manager",
@@ -930,6 +1119,7 @@ namespace CRMCoffeeShop.api.Services
                     Reason = r.PointsUsed > 0
                         ? $"Points redemption ({r.PointsUsed} pts)"
                         : "Loyalty reward issued",
+                    Action = r.PointsUsed > 0 ? "Redeemed" : "Issued",
                     IssuedAt = r.RedeemedAt,
                     IssuedBy = string.IsNullOrWhiteSpace(r.RedeemedBy) ? "System" : r.RedeemedBy,
                     ActorRole = "Manager",
@@ -964,6 +1154,9 @@ namespace CRMCoffeeShop.api.Services
                     x.CustomerName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                     x.RewardName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                     x.Reason.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    x.Action.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    (x.PreviousValues?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (x.UpdatedValues?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
                     x.IssuedBy.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                     x.RewardType.Contains(q, StringComparison.OrdinalIgnoreCase));
             }

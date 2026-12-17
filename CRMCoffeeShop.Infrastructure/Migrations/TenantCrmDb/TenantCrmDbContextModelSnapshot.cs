@@ -23,603 +23,614 @@ namespace CRMCoffeeShop.infrastructure.Migrations.TenantCrmDb
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.AuditLog", b =>
-                {
-                    b.Property<int>("AuditLogId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
+            {
+                b.Property<int>("AuditLogId")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("AuditLogId"));
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("AuditLogId"));
 
-                    b.Property<string>("Action")
-                        .IsRequired()
-                        .HasMaxLength(30)
-                        .HasColumnType("nvarchar(30)");
+                b.Property<string>("Action")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("nvarchar(30)");
 
-                    b.Property<string>("ActorRole")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("ActorRole")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<int>("EntityId")
-                        .HasColumnType("int");
+                b.Property<int>("EntityId")
+                    .HasColumnType("int");
 
-                    b.Property<string>("EntityName")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("nvarchar(200)");
+                b.Property<string>("EntityName")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
-                    b.Property<string>("EntityType")
-                        .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
+                b.Property<string>("EntityType")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("nvarchar(50)");
 
-                    b.Property<bool>("IsSynced")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsSynced")
+                    .HasColumnType("bit");
 
-                    b.Property<DateTime>("PerformedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime>("PerformedAt")
+                    .HasColumnType("datetime2");
 
-                    b.Property<string>("PerformedBy")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
+                b.Property<string>("PerformedBy")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
 
-                    b.Property<string>("PreviousValues")
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("PreviousValues")
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<string>("Reason")
-                        .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
 
-                    b.Property<Guid>("SyncId")
-                        .HasColumnType("uniqueidentifier");
+                b.Property<Guid>("SyncId")
+                    .HasColumnType("uniqueidentifier");
 
-                    b.Property<string>("TenantCode")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("TenantCode")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("datetime2");
 
-                    b.Property<string>("UpdatedValues")
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("UpdatedValues")
+                    .HasColumnType("nvarchar(max)");
 
-                    b.HasKey("AuditLogId");
+                b.HasKey("AuditLogId");
 
-                    b.HasIndex("PerformedAt");
+                b.HasIndex("PerformedAt");
 
-                    b.HasIndex("SyncId")
-                        .IsUnique();
+                b.HasIndex("SyncId")
+                    .IsUnique();
 
-                    b.ToTable("AuditLogs");
-                });
+                b.ToTable("AuditLogs");
+            });
 
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.Customer", b =>
-                {
-                    b.Property<int>("CustomerId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
+            {
+                b.Property<int>("CustomerId")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("CustomerId"));
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("CustomerId"));
 
-                    b.Property<string>("ArchiveReason")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                b.Property<string>("ArchiveReason")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
 
-                    b.Property<DateTime?>("ArchivedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime?>("ArchivedAt")
+                    .HasColumnType("datetime2");
 
-                    b.Property<string>("ArchivedBy")
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("ArchivedBy")
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
 
-                    b.Property<string>("EmailAddress")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("EmailAddress")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<string>("FirstName")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("FirstName")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<bool>("IsArchived")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
 
-                    b.Property<bool>("IsSynced")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsSynced")
+                    .HasColumnType("bit");
 
-                    b.Property<string>("LastName")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("LastName")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<int>("LoyaltyPoints")
-                        .HasColumnType("int");
+                b.Property<int>("LoyaltyPoints")
+                    .HasColumnType("int");
 
-                    b.Property<string>("MiddleName")
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("MiddleName")
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<Guid>("SyncId")
-                        .HasColumnType("uniqueidentifier");
+                b.Property<Guid>("SyncId")
+                    .HasColumnType("uniqueidentifier");
 
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("datetime2");
 
-                    b.HasKey("CustomerId");
+                b.HasKey("CustomerId");
 
-                    b.HasIndex("SyncId")
-                        .IsUnique();
+                b.HasIndex("SyncId")
+                    .IsUnique();
 
-                    b.ToTable("Customers");
-                });
+                b.ToTable("Customers");
+            });
 
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.CustomerSupport", b =>
-                {
-                    b.Property<int>("CustomerSupportId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
+            {
+                b.Property<int>("CustomerSupportId")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("CustomerSupportId"));
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("CustomerSupportId"));
 
-                    b.Property<string>("ArchiveReason")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                b.Property<string>("ArchiveReason")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
 
-                    b.Property<DateTime?>("ArchivedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime?>("ArchivedAt")
+                    .HasColumnType("datetime2");
 
-                    b.Property<string>("ArchivedBy")
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("ArchivedBy")
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
 
-                    b.Property<string>("CustomerName")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("CustomerName")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<bool>("IsArchived")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
 
-                    b.Property<bool>("IsSynced")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsSynced")
+                    .HasColumnType("bit");
 
-                    b.Property<string>("Message")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("Message")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<DateTime?>("ResolvedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime?>("ResolvedAt")
+                    .HasColumnType("datetime2");
 
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<Guid>("SyncId")
-                        .HasColumnType("uniqueidentifier");
+                b.Property<Guid>("SyncId")
+                    .HasColumnType("uniqueidentifier");
 
-                    b.Property<string>("Type")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("Type")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("datetime2");
 
-                    b.HasKey("CustomerSupportId");
+                b.HasKey("CustomerSupportId");
 
-                    b.HasIndex("SyncId")
-                        .IsUnique();
+                b.HasIndex("SyncId")
+                    .IsUnique();
 
-                    b.ToTable("CustomerSupports");
-                });
+                b.ToTable("CustomerSupports");
+            });
 
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.FunctionRoom", b =>
-                {
-                    b.Property<int>("FunctionRoomId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
+            {
+                b.Property<int>("FunctionRoomId")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("FunctionRoomId"));
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("FunctionRoomId"));
 
-                    b.Property<string>("ArchiveReason")
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("ArchiveReason")
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<DateTime?>("ArchivedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime?>("ArchivedAt")
+                    .HasColumnType("datetime2");
 
-                    b.Property<int>("Capacity")
-                        .HasColumnType("int");
+                b.Property<int>("Capacity")
+                    .HasColumnType("int");
 
-                    b.Property<bool>("IsArchived")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
 
-                    b.Property<bool>("IsSynced")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsSynced")
+                    .HasColumnType("bit");
 
-                    b.Property<string>("RoomName")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("RoomName")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<Guid>("SyncId")
-                        .HasColumnType("uniqueidentifier");
+                b.Property<Guid>("SyncId")
+                    .HasColumnType("uniqueidentifier");
 
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("datetime2");
 
-                    b.HasKey("FunctionRoomId");
+                b.HasKey("FunctionRoomId");
 
-                    b.HasIndex("SyncId")
-                        .IsUnique();
+                b.HasIndex("SyncId")
+                    .IsUnique();
 
-                    b.ToTable("FunctionRooms");
-                });
+                b.ToTable("FunctionRooms");
+            });
 
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.Payment", b =>
-                {
-                    b.Property<int>("PaymentId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
+            {
+                b.Property<int>("PaymentId")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("PaymentId"));
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("PaymentId"));
 
-                    b.Property<decimal>("AmountPaid")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
+                b.Property<decimal>("AmountPaid")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
 
-                    b.Property<int>("CustomerId")
-                        .HasColumnType("int");
+                b.Property<int>("CustomerId")
+                    .HasColumnType("int");
 
-                    b.Property<bool>("IsSynced")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsSynced")
+                    .HasColumnType("bit");
 
-                    b.Property<string>("LastActionReason")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                b.Property<string>("LastActionReason")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
 
-                    b.Property<DateTime?>("LastModifiedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime?>("LastModifiedAt")
+                    .HasColumnType("datetime2");
 
-                    b.Property<string>("LastModifiedBy")
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
+                b.Property<string>("LastModifiedBy")
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
 
-                    b.Property<string>("Notes")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                b.Property<string>("Notes")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
 
-                    b.Property<DateTime>("PaymentDate")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime>("PaymentDate")
+                    .HasColumnType("datetime2");
 
-                    b.Property<string>("PaymentMethod")
-                        .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
+                b.Property<string>("PaymentMethod")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("nvarchar(50)");
 
-                    b.Property<int>("PurchaseId")
-                        .HasColumnType("int");
+                b.Property<int>("PurchaseId")
+                    .HasColumnType("int");
 
-                    b.Property<string>("RecordedBy")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
+                b.Property<string>("RecordedBy")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
 
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(30)
-                        .HasColumnType("nvarchar(30)");
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("nvarchar(30)");
 
-                    b.Property<Guid>("SyncId")
-                        .HasColumnType("uniqueidentifier");
+                b.Property<Guid>("SyncId")
+                    .HasColumnType("uniqueidentifier");
 
-                    b.Property<string>("TransactionId")
-                        .IsRequired()
-                        .HasMaxLength(60)
-                        .HasColumnType("nvarchar(60)");
+                b.Property<string>("TransactionId")
+                    .IsRequired()
+                    .HasMaxLength(60)
+                    .HasColumnType("nvarchar(60)");
 
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("datetime2");
 
-                    b.HasKey("PaymentId");
+                b.HasKey("PaymentId");
 
-                    b.HasIndex("CustomerId");
+                b.HasIndex("CustomerId");
 
-                    b.HasIndex("PurchaseId");
+                b.HasIndex("PurchaseId");
 
-                    b.HasIndex("SyncId")
-                        .IsUnique();
+                b.HasIndex("SyncId")
+                    .IsUnique();
 
-                    b.HasIndex("TransactionId")
-                        .IsUnique();
+                b.HasIndex("TransactionId")
+                    .IsUnique();
 
-                    b.ToTable("Payments");
-                });
+                b.ToTable("Payments");
+            });
 
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.Product", b =>
-                {
-                    b.Property<int>("ProductId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
+            {
+                b.Property<int>("ProductId")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("ProductId"));
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("ProductId"));
 
-                    b.Property<string>("ArchiveReason")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                b.Property<string>("ArchiveReason")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
 
-                    b.Property<DateTime?>("ArchivedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime?>("ArchivedAt")
+                    .HasColumnType("datetime2");
 
-                    b.Property<string>("ArchivedBy")
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("ArchivedBy")
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<string>("Category")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("Category")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
 
-                    b.Property<bool>("IsActive")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsActive")
+                    .HasColumnType("bit");
 
-                    b.Property<bool>("IsArchived")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
 
-                    b.Property<bool>("IsSynced")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsSynced")
+                    .HasColumnType("bit");
 
-                    b.Property<string>("ProductCode")
-                        .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
+                b.Property<string>("ProductCode")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("nvarchar(50)");
 
-                    b.Property<string>("ProductName")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("nvarchar(200)");
+                b.Property<string>("ProductName")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
-                    b.Property<Guid>("SyncId")
-                        .HasColumnType("uniqueidentifier");
+                b.Property<Guid>("SyncId")
+                    .HasColumnType("uniqueidentifier");
 
-                    b.Property<decimal>("UnitPrice")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
+                b.Property<decimal>("UnitPrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
 
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("datetime2");
 
-                    b.HasKey("ProductId");
+                b.HasKey("ProductId");
 
-                    b.HasIndex("ProductCode")
-                        .IsUnique();
+                b.HasIndex("ProductCode")
+                    .IsUnique();
 
-                    b.HasIndex("SyncId")
-                        .IsUnique();
+                b.HasIndex("SyncId")
+                    .IsUnique();
 
-                    b.ToTable("Products");
-                });
+                b.ToTable("Products");
+            });
 
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.Promotion", b =>
-                {
-                    b.Property<int>("PromotionId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
+            {
+                b.Property<int>("PromotionId")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("PromotionId"));
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("PromotionId"));
 
-                    b.Property<string>("ArchiveReason")
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("ArchiveReason")
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<DateTime?>("ArchivedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime?>("ArchivedAt")
+                    .HasColumnType("datetime2");
 
-                    b.Property<string>("DiscountDisplay")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("DiscountDisplay")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<decimal>("DiscountPercent")
-                        .HasColumnType("decimal(18,2)");
+                b.Property<decimal>("DiscountPercent")
+                    .HasColumnType("decimal(18,2)");
 
-                    b.Property<bool>("IsActive")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsActive")
+                    .HasColumnType("bit");
 
-                    b.Property<bool>("IsArchived")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
 
-                    b.Property<bool>("IsSynced")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsSynced")
+                    .HasColumnType("bit");
 
-                    b.Property<string>("PromoName")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("PromoName")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<Guid>("SyncId")
-                        .HasColumnType("uniqueidentifier");
+                b.Property<Guid>("SyncId")
+                    .HasColumnType("uniqueidentifier");
 
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("datetime2");
 
-                    b.HasKey("PromotionId");
+                b.HasKey("PromotionId");
 
-                    b.HasIndex("SyncId")
-                        .IsUnique();
+                b.HasIndex("SyncId")
+                    .IsUnique();
 
-                    b.ToTable("Promotions");
-                });
+                b.ToTable("Promotions");
+            });
 
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.Purchase", b =>
-                {
-                    b.Property<int>("PurchaseId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
+            {
+                b.Property<int>("PurchaseId")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("PurchaseId"));
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("PurchaseId"));
 
-                    b.Property<string>("ArchiveReason")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                b.Property<string>("ArchiveReason")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
 
-                    b.Property<DateTime?>("ArchivedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime?>("ArchivedAt")
+                    .HasColumnType("datetime2");
 
-                    b.Property<string>("ArchivedBy")
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("ArchivedBy")
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<int>("CustomerId")
-                        .HasColumnType("int");
+                b.Property<int>("CustomerId")
+                    .HasColumnType("int");
 
-                    b.Property<bool>("IsArchived")
-                        .HasColumnType("bit");
+                b.Property<decimal>("DiscountAmount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
 
-                    b.Property<bool>("IsSynced")
-                        .HasColumnType("bit");
+                b.Property<int?>("PromotionId")
+                    .HasColumnType("int");
 
-                    b.Property<string>("PaymentMethod")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<decimal>("SubtotalBeforeDiscount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
 
-                    b.Property<int>("PointsEarned")
-                        .HasColumnType("int");
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
 
-                    b.Property<DateTime>("PurchaseDate")
-                        .HasColumnType("datetime2");
+                b.Property<bool>("IsSynced")
+                    .HasColumnType("bit");
 
-                    b.Property<Guid>("SyncId")
-                        .HasColumnType("uniqueidentifier");
+                b.Property<string>("PaymentMethod")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<decimal>("TotalAmount")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
+                b.Property<int>("PointsEarned")
+                    .HasColumnType("int");
 
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime>("PurchaseDate")
+                    .HasColumnType("datetime2");
 
-                    b.HasKey("PurchaseId");
+                b.Property<Guid>("SyncId")
+                    .HasColumnType("uniqueidentifier");
 
-                    b.HasIndex("CustomerId");
+                b.Property<decimal>("TotalAmount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
 
-                    b.HasIndex("SyncId")
-                        .IsUnique();
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("datetime2");
 
-                    b.ToTable("Purchases");
-                });
+                b.HasKey("PurchaseId");
+
+                b.HasIndex("CustomerId");
+
+                b.HasIndex("SyncId")
+                    .IsUnique();
+
+                b.ToTable("Purchases");
+            });
 
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.PurchaseItem", b =>
-                {
-                    b.Property<int>("PurchaseItemId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
+            {
+                b.Property<int>("PurchaseItemId")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("PurchaseItemId"));
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("PurchaseItemId"));
 
-                    b.Property<bool>("IsSynced")
-                        .HasColumnType("bit");
+                b.Property<bool>("IsSynced")
+                    .HasColumnType("bit");
 
-                    b.Property<int>("ProductId")
-                        .HasColumnType("int");
+                b.Property<int>("ProductId")
+                    .HasColumnType("int");
 
-                    b.Property<string>("ProductName")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                b.Property<string>("ProductName")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
 
-                    b.Property<int>("PurchaseId")
-                        .HasColumnType("int");
+                b.Property<int>("PurchaseId")
+                    .HasColumnType("int");
 
-                    b.Property<int>("Quantity")
-                        .HasColumnType("int");
+                b.Property<int>("Quantity")
+                    .HasColumnType("int");
 
-                    b.Property<decimal>("SubTotal")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
+                b.Property<decimal>("SubTotal")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
 
-                    b.Property<Guid>("SyncId")
-                        .HasColumnType("uniqueidentifier");
+                b.Property<Guid>("SyncId")
+                    .HasColumnType("uniqueidentifier");
 
-                    b.Property<decimal>("UnitPrice")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
+                b.Property<decimal>("UnitPrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
 
-                    b.Property<DateTime>("UpdatedAt")
-                        .HasColumnType("datetime2");
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("datetime2");
 
-                    b.HasKey("PurchaseItemId");
+                b.HasKey("PurchaseItemId");
 
-                    b.HasIndex("ProductId");
+                b.HasIndex("ProductId");
 
-                    b.HasIndex("PurchaseId");
+                b.HasIndex("PurchaseId");
 
-                    b.HasIndex("SyncId")
-                        .IsUnique();
+                b.HasIndex("SyncId")
+                    .IsUnique();
 
-                    b.ToTable("PurchaseItems");
-                });
+                b.ToTable("PurchaseItems");
+            });
 
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.Payment", b =>
-                {
-                    b.HasOne("CRMCoffeeShop.domain.entities.Customer", "Customer")
-                        .WithMany("Payments")
-                        .HasForeignKey("CustomerId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+            {
+                b.HasOne("CRMCoffeeShop.domain.entities.Customer", "Customer")
+                    .WithMany("Payments")
+                    .HasForeignKey("CustomerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
 
-                    b.HasOne("CRMCoffeeShop.domain.entities.Purchase", "Purchase")
-                        .WithMany("Payments")
-                        .HasForeignKey("PurchaseId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                b.HasOne("CRMCoffeeShop.domain.entities.Purchase", "Purchase")
+                    .WithMany("Payments")
+                    .HasForeignKey("PurchaseId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
 
-                    b.Navigation("Customer");
+                b.Navigation("Customer");
 
-                    b.Navigation("Purchase");
-                });
+                b.Navigation("Purchase");
+            });
 
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.Purchase", b =>
-                {
-                    b.HasOne("CRMCoffeeShop.domain.entities.Customer", "Customer")
-                        .WithMany("Purchases")
-                        .HasForeignKey("CustomerId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+            {
+                b.HasOne("CRMCoffeeShop.domain.entities.Customer", "Customer")
+                    .WithMany("Purchases")
+                    .HasForeignKey("CustomerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
 
-                    b.Navigation("Customer");
-                });
+                b.Navigation("Customer");
+            });
 
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.PurchaseItem", b =>
-                {
-                    b.HasOne("CRMCoffeeShop.domain.entities.Product", "Product")
-                        .WithMany()
-                        .HasForeignKey("ProductId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+            {
+                b.HasOne("CRMCoffeeShop.domain.entities.Product", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
 
-                    b.HasOne("CRMCoffeeShop.domain.entities.Purchase", "Purchase")
-                        .WithMany("PurchaseItems")
-                        .HasForeignKey("PurchaseId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                b.HasOne("CRMCoffeeShop.domain.entities.Purchase", "Purchase")
+                    .WithMany("PurchaseItems")
+                    .HasForeignKey("PurchaseId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
 
-                    b.Navigation("Product");
+                b.Navigation("Product");
 
-                    b.Navigation("Purchase");
-                });
+                b.Navigation("Purchase");
+            });
 
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.Customer", b =>
-                {
-                    b.Navigation("Payments");
+            {
+                b.Navigation("Payments");
 
-                    b.Navigation("Purchases");
-                });
+                b.Navigation("Purchases");
+            });
 
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.Purchase", b =>
-                {
-                    b.Navigation("Payments");
+            {
+                b.Navigation("Payments");
 
-                    b.Navigation("PurchaseItems");
-                });
+                b.Navigation("PurchaseItems");
+            });
 #pragma warning restore 612, 618
         }
     }

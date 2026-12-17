@@ -18,10 +18,14 @@ namespace ManagerUI.UI.Admin
             Dock = DockStyle.Fill;
             BackColor = DialogHelper.BgColor;
 
-            var tlp = DialogHelper.CreatePageLayout("Promotions & Rewards", out var toolbar);
+            var tlp = DialogHelper.CreatePageLayout("Promotions Management", out var toolbar);
+            var btnArchive = DialogHelper.CreateSecondaryButton("Archive Selected", 150, 38);
+            btnArchive.Dock = DockStyle.Right;
+            btnArchive.Click += async (_, _) => await ArchiveSelectedPromotionAsync();
             var btnAdd = DialogHelper.CreatePrimaryButton("➕ Add Promotion", 180, 38);
             btnAdd.Dock = DockStyle.Right;
             btnAdd.Click += (_, _) => ShowAddPromotionModal();
+            toolbar.Controls.Add(btnArchive);
             toolbar.Controls.Add(btnAdd);
 
             _gridPromotions = DialogHelper.CreateCenteredGrid();
@@ -39,6 +43,24 @@ namespace ManagerUI.UI.Admin
         public async Task ReloadAsync() =>
             _gridPromotions.DataSource = await _apiService.GetSegmentPromotionsAsync();
 
+        private async Task ArchiveSelectedPromotionAsync()
+        {
+            if (_gridPromotions.CurrentRow?.DataBoundItem is not ManagerUI.Services.SegmentPromotionDto promotion)
+            {
+                DialogHelper.ShowError("Select a promotion first.");
+                return;
+            }
+            if (MessageBox.Show($"Archive '{promotion.PromoName}'? It will no longer be available for campaigns.", "Confirm archive", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                return;
+            try
+            {
+                await _apiService.ArchiveSegmentPromotionAsync(promotion.PromotionId);
+                DialogHelper.ShowSuccess("Promotion archived.");
+                await ReloadAsync();
+            }
+            catch (Exception ex) { DialogHelper.ShowError(ex.Message); }
+        }
+
         private void ShowAddPromotionModal()
         {
             using var modal = DialogHelper.CreateStandardModal("Add New Promotion", 400, 340);
@@ -46,7 +68,7 @@ namespace ManagerUI.UI.Admin
             var txtName = new TextBox { Location = new Point(20, 82), Width = 360 };
             var lblSeg = new Label { Text = "Target Segment:", Location = new Point(20, 118), AutoSize = true };
             var cmbSeg = new ComboBox { Location = new Point(20, 140), Width = 360, DropDownStyle = ComboBoxStyle.DropDownList };
-            cmbSeg.Items.AddRange(new object[] { "All", "VIP", "Frequent", "Inactive", "New" });
+            cmbSeg.Items.AddRange(new object[] { "All", "New", "Regular", "High-Value", "Inactive", "Never Purchased" });
             cmbSeg.SelectedIndex = 0;
             var lblDisc = new Label { Text = "Discount Label (e.g., 20% OFF):", Location = new Point(20, 176), AutoSize = true };
             var txtDisc = new TextBox { Location = new Point(20, 198), Width = 360 };
@@ -67,6 +89,9 @@ namespace ManagerUI.UI.Admin
                     {
                         PromoName = txtName.Text.Trim(),
                         Description = txtName.Text.Trim(),
+                        ReasonForCreation = "Created as a customer promotion by the manager.",
+                        SupportingEvidence = "No additional supporting evidence was entered.",
+                        StrategicObjective = "Encourage repeat purchases from the selected customer segment.",
                         DiscountDisplay = txtDisc.Text.Trim(),
                         DiscountPercent = 0,
                         TargetSegment = cmbSeg.Text,

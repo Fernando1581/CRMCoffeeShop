@@ -23,6 +23,7 @@ namespace ManagerUI.UI.Manager
         private Label _lblSyncBadge = null!;
         private Panel? _pnlMainContent;
         private ManagerDashboardViewControl _biView = null!;
+        private ManagerEmailCampaignsViewControl _emailCampaignsView = null!;
         private CustomersView _customersView = null!;
         private PurchasesView _purchasesView = null!;
         private PaymentsView _paymentsView = null!;
@@ -80,8 +81,8 @@ namespace ManagerUI.UI.Manager
 
         private async Task ReloadAllViewsAsync(TenantSubscriptionClientDto? sub)
         {
-            if (sub == null || sub.HasFeature(SubscriptionFeatureKeys.BiAnalytics))
-                await _biView.ReloadAsync();
+            await _biView.ReloadAsync();
+            await _emailCampaignsView.ReloadAsync();
             await _customersView.ReloadAsync();
             await _purchasesView.ReloadAsync();
             await _paymentsView.ReloadAsync();
@@ -178,6 +179,7 @@ namespace ManagerUI.UI.Manager
             _pnlMainContent.BringToFront();
 
             _biView = new ManagerDashboardViewControl(_apiService);
+            _emailCampaignsView = new ManagerEmailCampaignsViewControl(_apiService);
             _customersView = new CustomersView(_apiService);
             _purchasesView = new PurchasesView(_apiService);
             _paymentsView = new PaymentsView(_apiService);
@@ -191,7 +193,8 @@ namespace ManagerUI.UI.Manager
             _pnlMainContent.Controls.AddRange(new Control[]
             {
                 _biView, _customersView, _purchasesView, _paymentsView,
-                _productsView, _supportView, _retentionView, _reportsView, _auditView
+                _productsView, _supportView, _retentionView, _reportsView, _auditView,
+                _emailCampaignsView
             });
             ShowView(_customersView);
         }
@@ -229,16 +232,18 @@ namespace ManagerUI.UI.Manager
         {
             _navButtons.Clear();
             var navItems = new List<(string Label, UserControl View, Func<Task> OnOpen)>();
-            if (sub.HasFeature(SubscriptionFeatureKeys.BiAnalytics))
+            navItems.Add(("🏠  Manager Dashboard", _biView, async () =>
             {
-                navItems.Add(("📊  BI Analytics", _biView, async () =>
-                {
-                    _biView.ReturnToDashboard();
-                    ShowView(_biView);
-                    await _biView.ReloadAsync();
-                }
-                ));
+                ShowView(_biView);
+                await _biView.ReloadAsync();
             }
+            ));
+            navItems.Add(("✉  EMAIL CAMPAIGNS", _emailCampaignsView, async () =>
+            {
+                ShowView(_emailCampaignsView);
+                await _emailCampaignsView.ReloadAsync();
+            }
+            ));
             navItems.Add(("👥  Customer Records", _customersView, async () =>
             {
                 ShowView(_customersView);
@@ -269,7 +274,7 @@ namespace ManagerUI.UI.Manager
                 await SafeReloadViewAsync(_supportView);
             }
             ));
-            navItems.Add(("🎁  Loyalty & Promotions", _retentionView, async () =>
+            navItems.Add(("🏷️  Retention & Promotions", _retentionView, async () =>
             {
                 ShowView(_retentionView);
                 await _retentionView.ReloadAsync();

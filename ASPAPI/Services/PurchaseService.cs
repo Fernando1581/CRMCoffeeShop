@@ -65,6 +65,51 @@ public class PurchaseService(ITenantContextProvider tenantProvider) : IPurchaseS
         };
 
         await FillItems(db, purchase, r, previous: null);
+        purchase.SubtotalBeforeDiscount = purchase.TotalAmount;
+        if (r.PromotionId.HasValue)
+        {
+            var promo = await db.Promotions.FirstOrDefaultAsync(x => x.PromotionId == r.PromotionId.Value && !x.IsArchived);
+            if (promo is null || !promo.IsActive) throw new InvalidOperationException("The selected promotion is unavailable.");
+            var customerHasPromotion = await db.PromotionAssignments
+                .AnyAsync(a => a.PromotionId == promo.PromotionId && a.CustomerId == customer.CustomerId);
+            if (!customerHasPromotion)
+                throw new InvalidOperationException("This customer has not been assigned this promotion. The discount cannot be applied.");
+            var today = DateTime.UtcNow.AddHours(8).Date;
+            if (promo.StartDate.Date > today || promo.EndDate.Date < today) throw new InvalidOperationException("The selected promotion is not currently valid.");
+            var customerPurchases = await db.Purchases.AsNoTracking()
+                .Where(x => x.CustomerId == customer.CustomerId && !x.IsArchived)
+                .Select(x => new { x.PurchaseDate, x.TotalAmount })
+                .ToListAsync();
+            int purchaseCount = customerPurchases.Count;
+            DateTime? lastPurchase = customerPurchases.Count == 0 ? null : customerPurchases.Max(x => x.PurchaseDate).AddHours(8).Date;
+            int daysSinceLastPurchase = lastPurchase.HasValue ? (today - lastPurchase.Value).Days : -1;
+            decimal customerSpend = customerPurchases.Sum(x => x.TotalAmount);
+            if (promo.TargetSegment.Equals("Inactive", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!lastPurchase.HasValue || daysSinceLastPurchase < 30) throw new InvalidOperationException("This promotion is for customers whose last purchase was at least 30 days ago.");
+            }
+            else if (promo.TargetSegment.Equals("New", StringComparison.OrdinalIgnoreCase))
+            {
+                if (purchaseCount > 0 || (today - customer.CreatedAt.AddHours(8).Date).Days > 30) throw new InvalidOperationException("This promotion is for newly registered customers with no purchase history.");
+            }
+            else if (promo.TargetSegment.Equals("Regular", StringComparison.OrdinalIgnoreCase))
+            {
+                if (purchaseCount < 2 || daysSinceLastPurchase >= 30) throw new InvalidOperationException("This promotion is for active repeat customers.");
+            }
+            else if (promo.TargetSegment.Equals("High-Value", StringComparison.OrdinalIgnoreCase))
+            {
+                var spendTotals = await db.Purchases.AsNoTracking().Where(x => !x.IsArchived)
+                    .GroupBy(x => x.CustomerId).Select(g => g.Sum(x => x.TotalAmount)).OrderBy(x => x).ToListAsync();
+                if (spendTotals.Count == 0) throw new InvalidOperationException("There is not enough purchase history to verify the High-Value segment.");
+                int cutoffIndex = Math.Clamp((int)Math.Ceiling(spendTotals.Count * 0.75m) - 1, 0, spendTotals.Count - 1);
+                decimal highValueCutoff = spendTotals[cutoffIndex];
+                if (customerSpend < highValueCutoff || daysSinceLastPurchase >= 30) throw new InvalidOperationException("This promotion is for active customers in the top 25% by recorded spending.");
+            }
+            if (promo.DiscountPercent <= 0 || promo.DiscountPercent > 100) throw new InvalidOperationException("This promotion does not have a valid percentage discount configured.");
+            purchase.PromotionId = promo.PromotionId;
+            purchase.DiscountAmount = Math.Round(purchase.SubtotalBeforeDiscount * promo.DiscountPercent / 100m, 2);
+            purchase.TotalAmount = Math.Max(0m, purchase.SubtotalBeforeDiscount - purchase.DiscountAmount);
+        }
 
         int pointsEarned = (int)Math.Floor(purchase.TotalAmount);
         purchase.PointsEarned = pointsEarned;
@@ -181,6 +226,23 @@ public class PurchaseService(ITenantContextProvider tenantProvider) : IPurchaseS
         purchase.PaymentMethod = string.IsNullOrWhiteSpace(r.PaymentMethod) ? purchase.PaymentMethod : r.PaymentMethod.Trim();
 
         await FillItems(db, purchase, r, previous);
+        purchase.SubtotalBeforeDiscount = purchase.TotalAmount;
+        purchase.DiscountAmount = 0m;
+        purchase.PromotionId = null;
+        if (r.PromotionId.HasValue)
+        {
+            var promo = await db.Promotions.FirstOrDefaultAsync(x => x.PromotionId == r.PromotionId.Value && !x.IsArchived && x.IsActive);
+            var today = DateTime.UtcNow.AddHours(8).Date;
+            if (promo is null || promo.StartDate.Date > today || promo.EndDate.Date < today) throw new InvalidOperationException("The selected promotion is unavailable or expired.");
+            var customerHasPromotion = await db.PromotionAssignments
+                .AnyAsync(a => a.PromotionId == promo.PromotionId && a.CustomerId == newCustomer.CustomerId);
+            if (!customerHasPromotion)
+                throw new InvalidOperationException("This customer has not been assigned this promotion. The discount cannot be applied.");
+            if (promo.DiscountPercent <= 0 || promo.DiscountPercent > 100) throw new InvalidOperationException("This promotion does not have a valid percentage discount configured.");
+            purchase.PromotionId = promo.PromotionId;
+            purchase.DiscountAmount = Math.Round(purchase.SubtotalBeforeDiscount * promo.DiscountPercent / 100m, 2);
+            purchase.TotalAmount = Math.Max(0m, purchase.SubtotalBeforeDiscount - purchase.DiscountAmount);
+        }
 
         int newPoints = (int)Math.Floor(purchase.TotalAmount);
         if (oldCustomer != null && oldCustomer.CustomerId != newCustomer.CustomerId)
@@ -380,6 +442,9 @@ public class PurchaseService(ITenantContextProvider tenantProvider) : IPurchaseS
         return new PurchaseDto
         {
             PurchaseId = p.PurchaseId,
+            PromotionId = p.PromotionId,
+            DiscountAmount = p.DiscountAmount,
+            SubtotalBeforeDiscount = p.SubtotalBeforeDiscount,
             CustomerId = p.CustomerId,
             CustomerName = p.Customer?.FullName ?? string.Empty,
             ItemsSummary = string.Join(", ", p.PurchaseItems.Select(i => $"{i.Quantity}x {i.ProductName}")),

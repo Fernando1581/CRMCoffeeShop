@@ -47,6 +47,7 @@ public class CustomerService(ITenantContextProvider tenantProvider) : ICustomerS
             MiddleName = request.MiddleName?.Trim() ?? string.Empty,
             LastName = request.LastName.Trim(),
             EmailAddress = email,
+            EmailConsent = request.EmailConsent,
             LoyaltyPoints = 0,
             IsArchived = false,
             UpdatedAt = DateTime.UtcNow
@@ -85,16 +86,20 @@ public class CustomerService(ITenantContextProvider tenantProvider) : ICustomerS
         if (await db.Customers.AnyAsync(c => c.CustomerId != id && c.EmailAddress == email && !c.IsArchived))
             throw new InvalidOperationException($"Another active customer already uses email '{email}'.");
 
-        string beforeSnapshot = $"Name={customer.FullName}; Email={customer.EmailAddress}; Points={customer.LoyaltyPoints}";
+        string beforeSnapshot = $"Name={customer.FullName}; Email={customer.EmailAddress}; EmailConsent={customer.EmailConsent}; Points={customer.LoyaltyPoints}";
 
+        bool hadMarketingConsent = customer.EmailConsent;
         customer.FirstName = request.FirstName.Trim();
         customer.MiddleName = request.MiddleName?.Trim() ?? string.Empty;
         customer.LastName = request.LastName.Trim();
         customer.EmailAddress = email;
+        customer.EmailConsent = request.EmailConsent;
+        if (request.EmailConsent) customer.UnsubscribedAt = null;
+        else if (hadMarketingConsent) customer.UnsubscribedAt = DateTime.UtcNow;
         customer.UpdatedAt = DateTime.UtcNow;
         customer.IsSynced = false;
 
-        string afterSnapshot = $"Name={customer.FullName}; Email={customer.EmailAddress}; Points={customer.LoyaltyPoints}";
+        string afterSnapshot = $"Name={customer.FullName}; Email={customer.EmailAddress}; EmailConsent={customer.EmailConsent}; Points={customer.LoyaltyPoints}";
 
         db.AuditLogs.Add(new AuditLog
         {

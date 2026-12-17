@@ -29,7 +29,6 @@ namespace ManagerUI.UI.Shared
             _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CustomerId", HeaderText = "ID", FillWeight = 7 });
             _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "FullName", HeaderText = "Full Name", FillWeight = 26 });
             _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "EmailAddress", HeaderText = "Email", FillWeight = 26 });
-            _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "LoyaltyPoints", HeaderText = "Loyalty Pts", FillWeight = 12 });
             _gridCustomers.Columns.Add(new DataGridViewButtonColumn { Name = "colPayments", HeaderText = "Payments", Text = "💳 History", UseColumnTextForButtonValue = true, FillWeight = 13 });
             _gridCustomers.Columns.Add(new DataGridViewButtonColumn { Name = "colEdit", HeaderText = "Edit", Text = "✏️", UseColumnTextForButtonValue = true, FillWeight = 8 });
             _gridCustomers.Columns.Add(new DataGridViewButtonColumn { Name = "colArchive", HeaderText = "Archive", Text = "🗑", UseColumnTextForButtonValue = true, FillWeight = 8, DefaultCellStyle = new DataGridViewCellStyle { ForeColor = Color.Red } });
@@ -78,7 +77,7 @@ namespace ManagerUI.UI.Shared
         private void ShowCustomerModal(Customer? existing)
         {
             bool isEdit = existing != null;
-            using var modal = DialogHelper.CreateStandardModal(isEdit ? "Edit Customer Details" : "Register New Customer", 420, 370);
+            using var modal = DialogHelper.CreateStandardModal(isEdit ? "Edit Customer Details" : "Register New Customer", 420, 430);
 
             var lblFirst = new Label { Text = "First Name *:", Location = new Point(20, 60), AutoSize = true };
             var txtFirst = new TextBox { Location = new Point(20, 82), Width = 380, Text = existing?.FirstName ?? "" };
@@ -89,8 +88,9 @@ namespace ManagerUI.UI.Shared
             var lblEmail = new Label { Text = "Email Address *:", Location = new Point(20, 225), AutoSize = true };
             var txtEmail = new TextBox { Location = new Point(20, 247), Width = 380, Text = existing?.EmailAddress ?? "" };
 
+            var chkEmailConsent = new CheckBox { Text = "Customer explicitly agrees to receive promotional and marketing emails", Location = new Point(20, 286), Width = 380, AutoSize = false, Height = 38, Checked = existing?.EmailConsent ?? false };
             var btnSave = DialogHelper.CreatePrimaryButton(isEdit ? "Save Changes" : "Save Customer", 380, 40);
-            btnSave.Location = new Point(20, 300);
+            btnSave.Location = new Point(20, 340);
             btnSave.Click += async (_, _) =>
             {
                 if (string.IsNullOrWhiteSpace(txtFirst.Text) || string.IsNullOrWhiteSpace(txtLast.Text) || string.IsNullOrWhiteSpace(txtEmail.Text))
@@ -111,7 +111,8 @@ namespace ManagerUI.UI.Shared
                     FirstName = txtFirst.Text.Trim(),
                     MiddleName = txtMid.Text.Trim(),
                     LastName = txtLast.Text.Trim(),
-                    EmailAddress = txtEmail.Text.Trim()
+                    EmailAddress = txtEmail.Text.Trim(),
+                    EmailConsent = chkEmailConsent.Checked
                 };
 
                 var (success, error) = isEdit
@@ -132,7 +133,7 @@ namespace ManagerUI.UI.Shared
                 }
             };
 
-            modal.Controls.AddRange(new Control[] { lblFirst, txtFirst, lblMid, txtMid, lblLast, txtLast, lblEmail, txtEmail, btnSave });
+            modal.Controls.AddRange(new Control[] { lblFirst, txtFirst, lblMid, txtMid, lblLast, txtLast, lblEmail, txtEmail, chkEmailConsent, btnSave });
             DialogHelper.FitModalHeightToContent(modal);
             modal.ShowDialog();
         }

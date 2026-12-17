@@ -9,6 +9,9 @@ namespace CRMCoffeeShop.domain.entities
         public int CustomerId { get; set; }
         public DateTime PurchaseDate { get; set; } = DateTime.UtcNow;
         public decimal TotalAmount { get; set; }
+        public decimal SubtotalBeforeDiscount { get; set; }
+        public decimal DiscountAmount { get; set; }
+        public int? PromotionId { get; set; }
         public string PaymentMethod { get; set; } = "Cash";
         public int PointsEarned { get; set; }
         public bool IsArchived { get; set; }

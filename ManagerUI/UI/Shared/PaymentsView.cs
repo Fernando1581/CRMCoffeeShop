@@ -258,7 +258,6 @@ namespace ManagerUI.UI.Shared
                     $"------------------------------------------------------------\r\n" +
                     $"Purchase Date    : {(purchase?.PurchaseDate.ToLocalTime().ToString("g") ?? payment.PaymentDate.ToLocalTime().ToString("g"))}\r\n" +
                     $"Purchase Total   : {payment.PurchaseTotal:C2}\r\n" +
-                    $"Loyalty Points   : +{purchase?.PointsEarned ?? 0} pts\r\n" +
                     $"Purchased Items  :\r\n{itemsDetail}"
             };
 

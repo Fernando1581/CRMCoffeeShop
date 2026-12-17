@@ -30,6 +30,9 @@ namespace ManagerUI.Services
     public class PurchaseDto
     {
         public int PurchaseId { get; set; }
+        public int? PromotionId { get; set; }
+        public decimal DiscountAmount { get; set; }
+        public decimal SubtotalBeforeDiscount { get; set; }
         public int CustomerId { get; set; }
         public string CustomerName { get; set; } = string.Empty;
         public string PaymentMethod { get; set; } = "Cash";
@@ -162,7 +165,8 @@ namespace ManagerUI.Services
                 customer.FirstName,
                 customer.MiddleName,
                 customer.LastName,
-                customer.EmailAddress
+                customer.EmailAddress,
+                customer.EmailConsent
             }));
 
         public async Task<(bool Success, string? Error)> UpdateCustomerWithDetailsAsync(Customer customer) =>
@@ -171,7 +175,8 @@ namespace ManagerUI.Services
                 customer.FirstName,
                 customer.MiddleName,
                 customer.LastName,
-                customer.EmailAddress
+                customer.EmailAddress,
+                customer.EmailConsent
             }));
 
         public async Task<(bool Success, string? Error)> ArchiveCustomerWithDetailsAsync(int id, string reason) =>

@@ -277,6 +277,9 @@ namespace ManagerUI.Services
             {
                 PromoName = name,
                 Description = offer,
+                ReasonForCreation = "Not supplied by the legacy promotion workflow.",
+                SupportingEvidence = "No BI evidence was attached by the legacy workflow.",
+                StrategicObjective = "Not specified by the legacy promotion workflow.",
                 DiscountDisplay = offer,
                 DiscountPercent = 0,
                 TargetSegment = string.IsNullOrWhiteSpace(segment) ? "All" : segment,
@@ -292,6 +295,9 @@ namespace ManagerUI.Services
             {
                 PromoName = name,
                 Description = description,
+                ReasonForCreation = "Not supplied by the legacy promotion workflow.",
+                SupportingEvidence = "No BI evidence was attached by the legacy workflow.",
+                StrategicObjective = "Not specified by the legacy promotion workflow.",
                 DiscountDisplay = description,
                 DiscountPercent = 0,
                 TargetSegment = "All",
@@ -318,6 +324,12 @@ namespace ManagerUI.Services
         public async Task UpdateSegmentPromotionAsync(int promotionId, SegmentPromotionRequestDto req)
         {
             using var res = await _http.PutAsJsonAsync($"manager/retention/promotions/{promotionId}", req);
+            if (!res.IsSuccessStatusCode) throw new InvalidOperationException(await ExtractErrorMessageAsync(res));
+        }
+
+        public async Task ArchiveSegmentPromotionAsync(int promotionId, string reason = "Archived by manager.")
+        {
+            using var res = await _http.PostAsJsonAsync($"manager/retention/promotions/{promotionId}/archive", new { Reason = reason });
             if (!res.IsSuccessStatusCode) throw new InvalidOperationException(await ExtractErrorMessageAsync(res));
         }
 
@@ -501,6 +513,7 @@ namespace ManagerUI.Services
         public string FullName { get; set; } = string.Empty;
         public string Email { get; set; } = string.Empty;
         public int LoyaltyPoints { get; set; }
+        public int RewardsReceivedCount { get; set; }
         public int VisitCount { get; set; }
         public decimal TotalSpent { get; set; }
         public DateTime? LastPurchaseDate { get; set; }
@@ -508,9 +521,11 @@ namespace ManagerUI.Services
         public string QualifyingMonthLabel { get; set; } = string.Empty;
         public bool IsLoyalVip { get; set; }
         public bool IsInactive { get; set; }
+        public bool IsFrequent { get; set; }
+        public int RecentPurchaseCount { get; set; }
+        public double? AverageDaysBetweenPurchases { get; set; }
         public int DaysSinceLastPurchase { get; set; }
         public string SegmentTag { get; set; } = "Regular";
-        public int RewardsReceivedCount { get; set; }
         public string MonthlyCoffeeDisplay => string.IsNullOrWhiteSpace(QualifyingMonthLabel)
             ? $"{MonthlyCoffeeCount} item(s) ({VisitCount} visits)"
             : $"{MonthlyCoffeeCount} item(s) in {QualifyingMonthLabel} ({VisitCount} total)";
@@ -525,6 +540,9 @@ namespace ManagerUI.Services
         public int ItemId { get; set; }
         public string Name { get; set; } = string.Empty;
         public string Description { get; set; } = string.Empty;
+        public string ReasonForCreation { get; set; } = string.Empty;
+        public string SupportingEvidence { get; set; } = string.Empty;
+        public string StrategicObjective { get; set; } = string.Empty;
         public string OfferDisplay { get; set; } = string.Empty;
         public string TargetSegment { get; set; } = "All";
         public int PointsRequired { get; set; }
@@ -563,6 +581,9 @@ namespace ManagerUI.Services
         public string RewardName { get; set; } = string.Empty;
         public string RewardDisplay { get; set; } = string.Empty;
         public string Reason { get; set; } = string.Empty;
+        public string Action { get; set; } = string.Empty;
+        public string? PreviousValues { get; set; }
+        public string? UpdatedValues { get; set; }
         public DateTime IssuedAt { get; set; }
         public string IssuedBy { get; set; } = string.Empty;
         public string ActorRole { get; set; } = string.Empty;
@@ -601,12 +622,12 @@ namespace ManagerUI.Services
     public class BiProductPurchaseRowDto { public int PurchaseId { get; set; } public string CustomerName { get; set; } = string.Empty; public int Quantity { get; set; } public decimal SubTotal { get; set; } public DateTime PurchaseDate { get; set; } }
     public class BiSupportRecordDto { public int CustomerSupportId { get; set; } public string CustomerName { get; set; } = string.Empty; public string Type { get; set; } = string.Empty; public string Message { get; set; } = string.Empty; public string Status { get; set; } = string.Empty; public DateTime CreatedAt { get; set; } }
     public class BiRetentionTrendPointDto { public string MonthLabel { get; set; } = string.Empty; public int RetainedCustomers { get; set; } public int ChurnedCustomers { get; set; } public decimal RetentionRatePercent { get; set; } }
-    public class BiRecommendedActionDto { public string ActionKey { get; set; } = string.Empty; public string Title { get; set; } = string.Empty; public string BiFinding { get; set; } = string.Empty; public string RecommendedAction { get; set; } = string.Empty; public string Reason { get; set; } = string.Empty; public string Status { get; set; } = "Pending"; public string DrilldownType { get; set; } = string.Empty; }
+    public class BiRecommendedActionDto { public string ActionKey { get; set; } = string.Empty; public string Title { get; set; } = string.Empty; public string BiFinding { get; set; } = string.Empty; public string RecommendedAction { get; set; } = string.Empty; public string Reason { get; set; } = string.Empty; public string SupportingEvidence { get; set; } = string.Empty; public string ExpectedOutcome { get; set; } = string.Empty; public string Status { get; set; } = "Pending"; public string DrilldownType { get; set; } = string.Empty; }
     public class ComprehensiveBiDashboardDto { public string TenantCode { get; set; } = string.Empty; public int InactivityThresholdDays { get; set; } = 30; public DateTime FromDate { get; set; } public DateTime ToDate { get; set; } public int TotalCustomers { get; set; } public int NewCustomers { get; set; } public int RepeatCustomers { get; set; } public decimal CustomerRetentionRate { get; set; } public int InactiveCustomers { get; set; } public decimal AveragePurchaseFrequency { get; set; } public List<BiCustomerDetailDto> AllCustomerDetails { get; set; } = new(); public List<BiCustomerDetailDto> NewCustomerDetails { get; set; } = new(); public List<BiCustomerDetailDto> RepeatCustomerDetails { get; set; } = new(); public List<BiCustomerDetailDto> RetainedCustomerDetails { get; set; } = new(); public List<BiCustomerDetailDto> InactiveCustomerDetails { get; set; } = new(); public List<BiCustomerDetailDto> NeverPurchasedDetails { get; set; } = new(); public List<ChartPointDto> CustomerGrowthOverTime { get; set; } = new(); public List<ChartPointDto> CustomerSegmentation { get; set; } = new(); public List<ChartPointDto> PurchaseFrequencyDistribution { get; set; } = new(); public List<ChartPointDto> MostPreferredProducts { get; set; } = new(); public List<BiRetentionTrendPointDto> RetentionVsLossTrend { get; set; } = new(); public List<ChartPointDto> SupportAnalysis { get; set; } = new(); public List<BiProductDrilldownDto> ProductDrilldowns { get; set; } = new(); public List<BiSupportRecordDto> SupportRecords { get; set; } = new(); public List<BiRecommendedActionDto> RecommendedActions { get; set; } = new(); }
     public class LoyaltyRewardDto { public int LoyaltyRewardId { get; set; } public string RewardName { get; set; } = string.Empty; public string Description { get; set; } = string.Empty; public int PointsRequired { get; set; } public string RewardValueDisplay { get; set; } = string.Empty; public bool IsActive { get; set; } = true; }
     public class RewardRedemptionDto { public int RewardRedemptionId { get; set; } public int CustomerId { get; set; } public string CustomerName { get; set; } = string.Empty; public int LoyaltyRewardId { get; set; } public string RewardName { get; set; } = string.Empty; public int PointsUsed { get; set; } public DateTime RedeemedAt { get; set; } public string RedeemedBy { get; set; } = string.Empty; }
-    public class SegmentPromotionRequestDto { public string PromoName { get; set; } = string.Empty; public string Description { get; set; } = string.Empty; public string DiscountDisplay { get; set; } = string.Empty; public decimal DiscountPercent { get; set; } public string TargetSegment { get; set; } = "All"; public DateTime StartDate { get; set; } public DateTime EndDate { get; set; } public bool IsActive { get; set; } = true; public List<int>? SpecificCustomerIds { get; set; } }
-    public class SegmentPromotionDto { public int PromotionId { get; set; } public string PromoName { get; set; } = string.Empty; public string Description { get; set; } = string.Empty; public string DiscountDisplay { get; set; } = string.Empty; public decimal DiscountPercent { get; set; } public string TargetSegment { get; set; } = "All"; public DateTime StartDate { get; set; } public DateTime EndDate { get; set; } public bool IsActive { get; set; } = true; public string ComputedStatus { get; set; } = "Active"; public int TargetedCustomerCount { get; set; } public int ConvertedPurchaseCount { get; set; } public decimal ConversionRatePercent { get; set; } public List<PromotionParticipantDto> Participants { get; set; } = new(); }
+    public class SegmentPromotionRequestDto { public string PromoName { get; set; } = string.Empty; public string Description { get; set; } = string.Empty; public string ReasonForCreation { get; set; } = string.Empty; public string SupportingEvidence { get; set; } = string.Empty; public string StrategicObjective { get; set; } = string.Empty; public string DiscountDisplay { get; set; } = string.Empty; public decimal DiscountPercent { get; set; } public string TargetSegment { get; set; } = "All"; public DateTime StartDate { get; set; } public DateTime EndDate { get; set; } public bool IsActive { get; set; } = true; public List<int>? SpecificCustomerIds { get; set; } }
+    public class SegmentPromotionDto { public int PromotionId { get; set; } public string PromoName { get; set; } = string.Empty; public string Description { get; set; } = string.Empty; public string ReasonForCreation { get; set; } = string.Empty; public string SupportingEvidence { get; set; } = string.Empty; public string StrategicObjective { get; set; } = string.Empty; public string DiscountDisplay { get; set; } = string.Empty; public decimal DiscountPercent { get; set; } public string TargetSegment { get; set; } = "All"; public DateTime StartDate { get; set; } public DateTime EndDate { get; set; } public bool IsActive { get; set; } = true; public string ComputedStatus { get; set; } = "Active"; public int TargetedCustomerCount { get; set; } public int ConvertedPurchaseCount { get; set; } public decimal ConversionRatePercent { get; set; } public string AttributionNote { get; set; } = "Post-assignment purchase timing is not proof of campaign causation."; public List<PromotionParticipantDto> Participants { get; set; } = new(); }
     public class PromotionParticipantDto { public int CustomerId { get; set; } public string CustomerName { get; set; } = string.Empty; public string EmailAddress { get; set; } = string.Empty; public DateTime AssignedAt { get; set; } public bool HasPurchasedAfter { get; set; } public DateTime? ResultingPurchaseDate { get; set; } }
     public class GeneratedReportDto { public string ReportType { get; set; } = string.Empty; public string TenantCode { get; set; } = string.Empty; public DateTime FromDate { get; set; } public DateTime ToDate { get; set; } public string SummaryText { get; set; } = string.Empty; public string HeadlineSummary { get; set; } = string.Empty; public List<ReportKpiDto> Kpis { get; set; } = new(); public List<string> Columns { get; set; } = new(); public List<Dictionary<string, string>> Rows { get; set; } = new(); public List<string> RowKeys { get; set; } = new(); }
 }

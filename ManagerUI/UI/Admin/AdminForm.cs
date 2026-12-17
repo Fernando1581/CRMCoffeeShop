@@ -152,7 +152,7 @@ namespace ManagerUI.UI.Admin
                 ("👥  Customer Records", async () => { ShowView(_customersView); await _customersView.ReloadAsync(); }),
                 ("🛒  Customer Purchases", async () => { ShowView(_purchasesView); await _purchasesView.ReloadAsync(); }),
                 ("💳  Payments", async () => { ShowView(_paymentsView); await _paymentsView.ReloadAsync(); }),
-                ("🏷️  Promotions & Rewards", async () => { ShowView(_promotionsView); await _promotionsView.ReloadAsync(); })
+                ("🏷️  Promotions Management", async () => { ShowView(_promotionsView); await _promotionsView.ReloadAsync(); })
             };
             if (sub.HasFeature(SubscriptionFeatureKeys.BranchManagement))
             {

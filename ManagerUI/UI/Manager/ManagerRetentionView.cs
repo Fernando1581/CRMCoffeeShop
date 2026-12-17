@@ -42,11 +42,11 @@ namespace ManagerUI.UI.Manager
             Dock = DockStyle.Fill;
             BackColor = DialogHelper.BgColor;
 
-            var tlp = DialogHelper.CreatePageLayout("Loyalty Rewards & Customer Retention", out var toolbar);
+            var tlp = DialogHelper.CreatePageLayout("Customer Retention & Segmentation", out var toolbar);
 
             _btnTabLoyal = new Button
             {
-                Text = "🏆 Loyal Customers",
+                Text = "☕ High-Value Customers",
                 Width = 185,
                 Height = 38,
                 Dock = DockStyle.Left,
@@ -64,7 +64,7 @@ namespace ManagerUI.UI.Manager
 
             _btnTabInactive = new Button
             {
-                Text = "💤 Inactive (30+ Days)",
+                Text = "💤 Inactive Customers",
                 Width = 185,
                 Height = 38,
                 Dock = DockStyle.Left,
@@ -82,7 +82,7 @@ namespace ManagerUI.UI.Manager
 
             _btnRewardAudit = new Button
             {
-                Text = "📋 Reward Audit",
+                Text = "📋 Retention Audit",
                 Width = 150,
                 Height = 38,
                 Dock = DockStyle.Left,
@@ -96,7 +96,7 @@ namespace ManagerUI.UI.Manager
             _btnRewardAudit.FlatAppearance.BorderSize = 0;
             _btnRewardAudit.Click += async (_, _) => await ShowRewardAuditModalAsync();
 
-            _btnBulkAction = DialogHelper.CreatePrimaryButton("🎁 Send Reward to All Loyal", 225, 38);
+            _btnBulkAction = DialogHelper.CreatePrimaryButton("Frequent Customers", 225, 38);
             _btnBulkAction.Dock = DockStyle.Right;
             _btnBulkAction.UseMnemonic = false;
             _btnBulkAction.Click += async (_, _) => await ShowSendRewardModalAsync(preselectedCustomer: null);
@@ -113,8 +113,8 @@ namespace ManagerUI.UI.Manager
             };
 
             toolbar.Controls.Add(_lblStatusInfo);
-            toolbar.Controls.Add(_btnBulkAction);
-            toolbar.Controls.Add(_btnRewardAudit);
+            _btnBulkAction.Visible = false;
+            _btnRewardAudit.Visible = false;
             toolbar.Controls.Add(spLeft2);
             toolbar.Controls.Add(_btnTabInactive);
             toolbar.Controls.Add(spLeft1);
@@ -162,7 +162,7 @@ namespace ManagerUI.UI.Manager
 
             _lblUpperTitle = new Label
             {
-                Text = "Loyal VIP Customers",
+                Text = "Frequent Customers",
                 Font = new Font("Segoe UI", 11f, FontStyle.Bold),
                 ForeColor = DialogHelper.TextColor,
                 Dock = DockStyle.Top,
@@ -175,29 +175,12 @@ namespace ManagerUI.UI.Manager
 
             _gridCustomers = DialogHelper.CreateCenteredGrid();
             _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "FullName", HeaderText = "Customer Name", FillWeight = 22 });
-            _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "MonthlyCoffeeDisplay", HeaderText = "Monthly Activity", FillWeight = 20 });
-            _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "LoyaltyPoints", HeaderText = "Points", FillWeight = 10 });
-            _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "RewardsReceivedCount", HeaderText = "Rewards", FillWeight = 10 });
+            _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "VisitCount", HeaderText = "Lifetime Purchases", FillWeight = 14 });
+            _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "RecentPurchaseCount", HeaderText = "Purchases (90 Days)", FillWeight = 16 });
+            _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "AverageDaysBetweenPurchases", HeaderText = "Avg. Days Between Purchases", FillWeight = 17, DefaultCellStyle = new DataGridViewCellStyle { Format = "N1" } });
+            _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "TotalSpent", HeaderText = "Total Spent", FillWeight = 13, DefaultCellStyle = new DataGridViewCellStyle { Format = "C2" } });
             _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "SegmentTag", HeaderText = "Segment", FillWeight = 12 });
-            _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "LastActivityDisplay", HeaderText = "Last Purchase", FillWeight = 14 });
-            _gridCustomers.Columns.Add(new DataGridViewButtonColumn
-            {
-                Name = "colSendOffer",
-                HeaderText = "Action",
-                Text = "🎁 Send Reward",
-                UseColumnTextForButtonValue = true,
-                FillWeight = 12
-            });
-
-            _gridCustomers.CellContentClick += async (_, e) =>
-            {
-                if (e.RowIndex >= 0 &&
-                    _gridCustomers.Columns[e.ColumnIndex].Name == "colSendOffer" &&
-                    _gridCustomers.Rows[e.RowIndex].DataBoundItem is CustomerSimpleDto cust)
-                {
-                    await ShowSendRewardModalAsync(preselectedCustomer: cust);
-                }
-            };
+            _gridCustomers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "LastActivityDisplay", HeaderText = "Last Purchase", FillWeight = 18 });
 
             _lblCustomerEmpty = new Label
             {
@@ -230,7 +213,7 @@ namespace ManagerUI.UI.Manager
 
             var lblPromoHeader = new Label
             {
-                Text = "Promotions & Loyalty Rewards Catalog",
+                Text = "Promotion Catalog",
                 Font = new Font("Segoe UI", 11f, FontStyle.Bold),
                 ForeColor = DialogHelper.TextColor,
                 Dock = DockStyle.Left,
@@ -265,7 +248,7 @@ namespace ManagerUI.UI.Manager
 
             pnlLowerHeader.Controls.Add(_cmbCatalogStatusFilter);
             pnlLowerHeader.Controls.Add(lblPromoHeader);
-            pnlLowerHeader.Controls.Add(btnAddReward);
+            btnAddReward.Visible = false;
             pnlLowerHeader.Controls.Add(spAddButtons);
             pnlLowerHeader.Controls.Add(btnAddPromo);
 
@@ -273,7 +256,7 @@ namespace ManagerUI.UI.Manager
 
             _gridCatalog = DialogHelper.CreateCenteredGrid();
             _gridCatalog.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "TypeLabel", HeaderText = "Type", FillWeight = 12 });
-            _gridCatalog.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Name", HeaderText = "Reward / Promotion", FillWeight = 22 });
+            _gridCatalog.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Name", HeaderText = "Promotion", FillWeight = 22 });
             _gridCatalog.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "OfferDisplay", HeaderText = "Offer / Value", FillWeight = 18 });
             _gridCatalog.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "TargetSegment", HeaderText = "Segment", FillWeight = 12 });
             _gridCatalog.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "ValidityDisplay", HeaderText = "Validity", FillWeight = 16 });
@@ -332,7 +315,7 @@ namespace ManagerUI.UI.Manager
 
             _lblCatalogEmpty = new Label
             {
-                Text = "No promotions or loyalty rewards match the selected status filter.",
+                Text = "No promotions match the selected status filter.",
                 Dock = DockStyle.Fill,
                 Font = new Font("Segoe UI", 10f, FontStyle.Italic),
                 ForeColor = DialogHelper.TextMuted,
@@ -363,7 +346,7 @@ namespace ManagerUI.UI.Manager
         public async Task ReloadAsync()
         {
             _lblStatusInfo.ForeColor = DialogHelper.TextMuted;
-            _lblStatusInfo.Text = "Loading loyalty & retention data...";
+            _lblStatusInfo.Text = "Loading customer purchase behavior...";
             try
             {
                 var customersTask = _apiService.GetCustomersListAsync();
@@ -371,20 +354,20 @@ namespace ManagerUI.UI.Manager
                 await Task.WhenAll(customersTask, catalogTask);
 
                 _customers = await customersTask;
-                _catalog = await catalogTask;
+                _catalog = (await catalogTask).Where(x => x.SourceType.Equals("Promotion", StringComparison.OrdinalIgnoreCase)).ToList();
 
                 BindCustomerPage();
                 BindCatalogGrid();
 
                 int activeCount = _catalog.Count(x => x.IsUsable);
                 _lblStatusInfo.ForeColor = DialogHelper.SuccessColor;
-                _lblStatusInfo.Text = $"{activeCount} active usable reward(s) • {_customers.Count} customer(s)";
+                _lblStatusInfo.Text = $"{activeCount} active promotion(s) • {_customers.Count} customer(s)";
             }
             catch (Exception ex)
             {
                 _lblStatusInfo.ForeColor = DialogHelper.DangerColor;
-                _lblStatusInfo.Text = "Failed to load retention data";
-                DialogHelper.ShowError($"Unable to load loyalty and retention data: {ex.Message}");
+                _lblStatusInfo.Text = "Failed to load customer retention data";
+                DialogHelper.ShowError($"Unable to load customer retention data: {ex.Message}");
             }
         }
 
@@ -395,12 +378,8 @@ namespace ManagerUI.UI.Manager
             _btnTabInactive.BackColor = showLoyal ? _inactiveTabColor : _activeTabColor;
 
             _lblUpperTitle.Text = showLoyal
-                ? "Loyal VIP Customers"
-                : "Inactive Customers (No purchase in 30+ days)";
-
-            _btnBulkAction.Text = showLoyal
-                ? "🎁 Send Reward to All Loyal"
-                : "🎁 Send Reward to All Inactive";
+                ? "Frequent Customers"
+                : "Inactive Customers (No purchase beyond the configured threshold)";
 
             BindCustomerPage();
         }
@@ -411,7 +390,7 @@ namespace ManagerUI.UI.Manager
 
             if (_chkOnlyEligible.Checked)
                 filtered = _showingLoyalPage
-                    ? filtered.Where(c => c.IsLoyalVip)
+                    ? filtered.Where(c => c.IsFrequent)
                     : filtered.Where(c => c.IsInactive);
 
             if (!string.IsNullOrWhiteSpace(_txtSearchCustomers.Text))
@@ -423,7 +402,7 @@ namespace ManagerUI.UI.Manager
             }
 
             var rows = filtered
-                .OrderByDescending(c => _showingLoyalPage ? c.LoyaltyPoints : c.DaysSinceLastPurchase)
+                .OrderByDescending(c => _showingLoyalPage ? c.RecentPurchaseCount : c.DaysSinceLastPurchase)
                 .ThenBy(c => c.FullName)
                 .ToList();
 
@@ -463,7 +442,7 @@ namespace ManagerUI.UI.Manager
         {
             var targets = preselectedCustomer != null
                 ? new List<CustomerSimpleDto> { preselectedCustomer }
-                : _customers.Where(c => _showingLoyalPage ? c.IsLoyalVip : c.IsInactive).ToList();
+                : _customers.Where(c => _showingLoyalPage ? c.IsFrequent : c.IsInactive).ToList();
 
             if (targets.Count == 0)
             {
@@ -622,7 +601,7 @@ namespace ManagerUI.UI.Manager
 
         private async Task ShowRewardAuditModalAsync()
         {
-            using var modal = DialogHelper.CreateStandardModal("Reward Issuance Audit History", 1040, 640);
+            using var modal = DialogHelper.CreateStandardModal("Promotion & Retention Audit History", 1180, 680);
             modal.FormBorderStyle = FormBorderStyle.Sizable;
             modal.MinimumSize = new Size(920, 560);
             modal.MaximizeBox = true;
@@ -708,16 +687,21 @@ namespace ManagerUI.UI.Manager
             gridAudit.ReadOnly = true;
             gridAudit.AllowUserToAddRows = false;
             gridAudit.AllowUserToDeleteRows = false;
-            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CustomerName", HeaderText = "Customer Name", FillWeight = 18 });
-            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "RewardName", HeaderText = "Reward Name", FillWeight = 20 });
-            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "RewardType", HeaderText = "Type", FillWeight = 11 });
-            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Reason", HeaderText = "Reason", FillWeight = 25 });
-            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "IssuedAtDisplay", HeaderText = "Date and Time", FillWeight = 14 });
-            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "IssuedBy", HeaderText = "Issued By", FillWeight = 12 });
+            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Action", HeaderText = "Action", FillWeight = 10 });
+            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CustomerName", HeaderText = "Customer / Scope", FillWeight = 13 });
+            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "RewardName", HeaderText = "Promotion", FillWeight = 17 });
+            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "RewardType", HeaderText = "Type", FillWeight = 10 });
+            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Reason", HeaderText = "Reason", FillWeight = 19 });
+            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "PreviousValues", HeaderText = "Before", FillWeight = 16 });
+            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "UpdatedValues", HeaderText = "After", FillWeight = 16 });
+            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "IssuedAtDisplay", HeaderText = "Date and Time", FillWeight = 13 });
+            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "IssuedBy", HeaderText = "Performed By", FillWeight = 10 });
+            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "ActorRole", HeaderText = "Role", FillWeight = 7 });
+            gridAudit.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Status", HeaderText = "Status", FillWeight = 9 });
 
             var lblEmpty = new Label
             {
-                Text = "No reward audit records match your current filters.",
+                Text = "No loyalty or promotion audit records match your current filters.",
                 Dock = DockStyle.Fill,
                 Font = new Font("Segoe UI", 10.5f, FontStyle.Italic),
                 ForeColor = DialogHelper.TextMuted,
@@ -748,7 +732,7 @@ namespace ManagerUI.UI.Manager
             async Task LoadAuditRowsAsync()
             {
                 btnApply.Enabled = false;
-                lblSummary.Text = "Loading reward audit records...";
+                lblSummary.Text = "Loading loyalty and promotion audit records...";
                 try
                 {
                     string? rewardFilter = cmbRewardFilter.SelectedIndex > 0 ? cmbRewardFilter.SelectedItem?.ToString() : null;
@@ -782,12 +766,12 @@ namespace ManagerUI.UI.Manager
                     lblEmpty.Visible = !hasRows;
                     if (!hasRows) lblEmpty.BringToFront();
 
-                    lblSummary.Text = $"Showing {rows.Count:N0} reward audit record(s) — includes previous & recent issuances (archived/deactivated records preserved).";
+                    lblSummary.Text = $"Showing {rows.Count:N0} loyalty and promotion audit record(s), including create, update, issue, redeem, and assignment history.";
                 }
                 catch (Exception ex)
                 {
                     lblSummary.Text = $"Error loading audit history: {ex.Message}";
-                    DialogHelper.ShowError($"Unable to load reward audit history: {ex.Message}");
+                    DialogHelper.ShowError($"Unable to load loyalty and promotion audit history: {ex.Message}");
                 }
                 finally
                 {
@@ -826,7 +810,7 @@ namespace ManagerUI.UI.Manager
         private async Task ShowSavePromotionModalAsync(RetentionCatalogItemDto? existingItem)
         {
             bool isEdit = existingItem != null;
-            using var modal = DialogHelper.CreateStandardModal(isEdit ? "Edit Promotion" : "Add Promotion", 460, 460);
+            using var modal = DialogHelper.CreateStandardModal(isEdit ? "Edit Promotion" : "Add Promotion", 480, 700);
 
             var lblName = new Label { Text = "Promotion Name:", Location = new Point(20, 56), AutoSize = true };
             var txtName = new TextBox { Location = new Point(20, 78), Width = 420, Text = existingItem?.Name ?? string.Empty };
@@ -837,44 +821,66 @@ namespace ManagerUI.UI.Manager
             var lblDesc = new Label { Text = "Description:", Location = new Point(20, 172), AutoSize = true };
             var txtDesc = new TextBox { Location = new Point(20, 194), Width = 420, Text = existingItem?.Description ?? string.Empty };
 
-            var lblSegment = new Label { Text = "Target Segment:", Location = new Point(20, 230), AutoSize = true };
-            var cmbSegment = new ComboBox { Location = new Point(20, 252), Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
+            var lblReason = new Label { Text = "Reason for Creation:", Location = new Point(20, 230), AutoSize = true };
+            var txtReason = new TextBox { Location = new Point(20, 252), Width = 440, Height = 38, Multiline = true, Text = existingItem?.ReasonForCreation ?? string.Empty };
+
+            var lblEvidence = new Label { Text = "Supporting Evidence (BI finding / customer records):", Location = new Point(20, 298), AutoSize = true };
+            var txtEvidence = new TextBox { Location = new Point(20, 320), Width = 440, Height = 38, Multiline = true, Text = existingItem?.SupportingEvidence ?? string.Empty };
+
+            var lblBiEvidence = new Label { Text = "Attach BI finding (optional):", Location = new Point(20, 366), AutoSize = true };
+            var cmbBiEvidence = new ComboBox { Location = new Point(20, 388), Width = 440, DropDownStyle = ComboBoxStyle.DropDownList, FormattingEnabled = true };
+            cmbBiEvidence.Items.Add("Do not attach a BI finding");
+            try
+            {
+                var bi = await _apiService.GetComprehensiveBiDashboardAsync();
+                foreach (var finding in bi.RecommendedActions) cmbBiEvidence.Items.Add(finding);
+            }
+            catch { }
+            cmbBiEvidence.SelectedIndex = 0;
+            cmbBiEvidence.Format += (_, e) => { if (e.ListItem is BiRecommendedActionDto finding) e.Value = finding.Title; };
+
+            var lblDiscount = new Label { Text = "Discount Percentage:", Location = new Point(20, 434), AutoSize = true };
+            var numDiscount = new NumericUpDown { Location = new Point(20, 456), Width = 200, Minimum = 0, Maximum = 100, DecimalPlaces = 2, Value = Math.Clamp(existingItem?.DiscountPercent ?? 0m, 0m, 100m), Increment = 1 };
+
+            var lblSegment = new Label { Text = "Target Segment:", Location = new Point(20, 480), AutoSize = true };
+            var cmbSegment = new ComboBox { Location = new Point(20, 502), Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbSegment.Items.AddRange(new object[] { "All", "High-Value", "Regular", "Inactive", "New" });
             cmbSegment.SelectedItem = existingItem != null && cmbSegment.Items.Contains(existingItem.TargetSegment)
                 ? existingItem.TargetSegment
                 : "All";
 
-            var lblStatus = new Label { Text = "Status:", Location = new Point(240, 230), AutoSize = true };
-            var cmbStatus = new ComboBox { Location = new Point(240, 252), Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
+            var lblStatus = new Label { Text = "Status:", Location = new Point(240, 480), AutoSize = true };
+            var cmbStatus = new ComboBox { Location = new Point(240, 502), Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbStatus.Items.AddRange(new object[] { "Active", "Inactive" });
             cmbStatus.SelectedItem = existingItem == null || existingItem.IsActive ? "Active" : "Inactive";
 
-            var lblStart = new Label { Text = "Start Date:", Location = new Point(20, 290), AutoSize = true };
+            var lblStart = new Label { Text = "Start Date:", Location = new Point(20, 540), AutoSize = true };
             var dtpStart = new DateTimePicker
             {
-                Location = new Point(20, 312),
+                Location = new Point(20, 562),
                 Width = 200,
                 Format = DateTimePickerFormat.Short,
                 Value = existingItem?.StartDate?.Date ?? DateTime.Today
             };
 
-            var lblEnd = new Label { Text = "End Date:", Location = new Point(240, 290), AutoSize = true };
+            var lblEnd = new Label { Text = "End Date:", Location = new Point(240, 540), AutoSize = true };
             var dtpEnd = new DateTimePicker
             {
-                Location = new Point(240, 312),
+                Location = new Point(240, 562),
                 Width = 200,
                 Format = DateTimePickerFormat.Short,
                 Value = existingItem?.EndDate?.Date ?? DateTime.Today.AddDays(30)
             };
 
             var btnSave = DialogHelper.CreatePrimaryButton(isEdit ? "Save Promotion Changes" : "Create Promotion", 420, 40);
-            btnSave.Location = new Point(20, 360);
+            btnSave.Location = new Point(20, 620);
 
             btnSave.Click += async (_, _) =>
             {
-                if (string.IsNullOrWhiteSpace(txtName.Text) || string.IsNullOrWhiteSpace(txtOffer.Text))
+                if (string.IsNullOrWhiteSpace(txtName.Text) || string.IsNullOrWhiteSpace(txtOffer.Text) ||
+                    string.IsNullOrWhiteSpace(txtReason.Text))
                 {
-                    DialogHelper.ShowError("Promotion name and offer label are required.");
+                    DialogHelper.ShowError("Promotion name, offer, and reason for creation are required.");
                     return;
                 }
 
@@ -891,8 +897,12 @@ namespace ManagerUI.UI.Manager
                     {
                         PromoName = txtName.Text.Trim(),
                         Description = string.IsNullOrWhiteSpace(txtDesc.Text) ? txtOffer.Text.Trim() : txtDesc.Text.Trim(),
+                        ReasonForCreation = txtReason.Text.Trim(),
+                        SupportingEvidence = cmbBiEvidence.SelectedItem is BiRecommendedActionDto selectedFinding
+                            ? $"{selectedFinding.Title}: {selectedFinding.BiFinding} Recommended action: {selectedFinding.RecommendedAction} Existing notes: {txtEvidence.Text.Trim()}"
+                            : txtEvidence.Text.Trim(),
                         DiscountDisplay = txtOffer.Text.Trim(),
-                        DiscountPercent = existingItem?.DiscountPercent ?? 0m,
+                        DiscountPercent = numDiscount.Value,
                         TargetSegment = cmbSegment.Text,
                         StartDate = dtpStart.Value.Date,
                         EndDate = dtpEnd.Value.Date,
@@ -921,6 +931,7 @@ namespace ManagerUI.UI.Manager
             modal.Controls.AddRange(new Control[]
             {
                 lblName, txtName, lblOffer, txtOffer, lblDesc, txtDesc,
+                lblReason, txtReason, lblEvidence, txtEvidence, lblBiEvidence, cmbBiEvidence, lblDiscount, numDiscount,
                 lblSegment, cmbSegment, lblStatus, cmbStatus,
                 lblStart, dtpStart, lblEnd, dtpEnd, btnSave
             });
@@ -971,8 +982,8 @@ namespace ManagerUI.UI.Manager
                 Value = existingItem != null && existingItem.PointsRequired >= 1 ? existingItem.PointsRequired : 100
             };
 
-            var lblStatus = new Label { Text = "Status:", Location = new Point(240, 230), AutoSize = true };
-            var cmbStatus = new ComboBox { Location = new Point(240, 252), Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
+            var lblStatus = new Label { Text = "Status:", Location = new Point(240, 434), AutoSize = true };
+            var cmbStatus = new ComboBox { Location = new Point(240, 502), Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbStatus.Items.AddRange(new object[] { "Active", "Inactive" });
             cmbStatus.SelectedItem = existingItem == null || existingItem.IsActive ? "Active" : "Inactive";
 
