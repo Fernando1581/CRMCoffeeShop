@@ -1,36 +1,53 @@
-﻿using System.Threading.Tasks;
+﻿using System;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using ManagerUI.Services;
 
-namespace ManagerUI.UI.Shared
+namespace ManagerUI.UI.Shared;
+
+public class AuditLogsView : UserControl
 {
-    public class AuditLogsView : UserControl
+    private readonly ApiService _apiService;
+    private readonly DataGridView _gridLogs;
+    private readonly Label _status;
+
+    public AuditLogsView(ApiService apiService, string title)
     {
-        private readonly ApiService _apiService;
-        private readonly DataGridView _gridLogs;
+        _apiService = apiService;
+        Dock = DockStyle.Fill;
+        BackColor = DialogHelper.BgColor;
 
-        public AuditLogsView(ApiService apiService, string title)
+        var layout = DialogHelper.CreatePageLayout(title, out var toolbar);
+        _status = new Label { AutoSize = true, Text = "", Dock = DockStyle.Left, ForeColor = System.Drawing.Color.DimGray };
+        toolbar.Controls.Add(_status);
+        _gridLogs = DialogHelper.CreateCenteredGrid();
+        _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "AuditLogId", HeaderText = "Log ID", FillWeight = 8 });
+        _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "EntityType", HeaderText = "Entity", FillWeight = 13 });
+        _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "EntityName", HeaderText = "Record", FillWeight = 19 });
+        _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Action", HeaderText = "Action", FillWeight = 13 });
+        _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Reason", HeaderText = "Details", FillWeight = 25 });
+        _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "PerformedBy", HeaderText = "Performed By", FillWeight = 10 });
+        _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "ActorRole", HeaderText = "Role", FillWeight = 6 });
+        _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "PerformedAt", HeaderText = "Date & Time", FillWeight = 16, DefaultCellStyle = new DataGridViewCellStyle { Format = "yyyy-MM-dd hh:mm tt" } });
+        layout.Controls.Add(_gridLogs, 0, 2);
+        Controls.Add(layout);
+    }
+
+    public async Task ReloadAsync()
+    {
+        _status.Text = "Loading audit records...";
+        try
         {
-            _apiService = apiService;
-            Dock = DockStyle.Fill;
-            BackColor = DialogHelper.BgColor;
-
-            var tlp = DialogHelper.CreatePageLayout(title, out _);
-            _gridLogs = DialogHelper.CreateCenteredGrid();
-            _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CustomerSupportId", HeaderText = "ID", FillWeight = 10 });
-            _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CustomerName", HeaderText = "Customer", FillWeight = 24 });
-            _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Type", HeaderText = "Type", FillWeight = 16 });
-            _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Message", HeaderText = "Details", FillWeight = 36 });
-            _gridLogs.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Status", HeaderText = "Status", FillWeight = 14 });
-
-            tlp.Controls.Add(_gridLogs, 0, 2);
-            Controls.Add(tlp);
+            var rows = await _apiService.GetTenantAuditLogsAsync();
+            _gridLogs.DataSource = null;
+            _gridLogs.DataSource = rows;
+            _status.Text = $"{rows.Count:N0} audit record(s)";
         }
-
-        public async Task ReloadAsync()
+        catch (Exception ex)
         {
-            var dash = await _apiService.GetComprehensiveBiDashboardAsync();
-            _gridLogs.DataSource = dash.SupportRecords;
+            _gridLogs.DataSource = null;
+            _status.Text = "Unable to load audit records";
+            DialogHelper.ShowError(ex.Message);
         }
     }
 }

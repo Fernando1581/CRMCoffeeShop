@@ -11,6 +11,7 @@ namespace CRMCoffeeShop.domain.entities
         public const string BranchManagement = "BRANCH_MANAGEMENT";
         public const string FunctionRooms = "FUNCTION_ROOMS";
         public const string CloudSync = "CLOUD_SYNC";
+        public const string Actions = "ACTIONS";
 
         public static readonly (string Key, string DisplayName, string Description)[] Catalog =
         {
@@ -18,7 +19,8 @@ namespace CRMCoffeeShop.domain.entities
             (AdvancedReports, "Advanced Reports & Exports", "Structured CRM/BI reports with CSV and PDF export."),
             (BranchManagement, "Branch Management", "Manage tenant branch profile and organizational details."),
             (FunctionRooms, "Function Room Management", "Configure and manage coffee shop function rooms and capacities."),
-            (CloudSync, "Manual Cloud Backup Sync", "Trigger on-demand cloud synchronization from the tenant portal.")
+            (CloudSync, "Manual Cloud Backup Sync", "Trigger on-demand cloud synchronization from the tenant portal."),
+            (Actions, "Actions", "Customer retention, promotions, and email campaigns.")
         };
 
         public static bool IsKnownFeature(string? key) =>

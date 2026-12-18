@@ -13,7 +13,6 @@ namespace ManagerUI.UI.Staff
         private readonly string _tenant;
         private Panel? _pnlMainContent;
         private PurchasesView _purchasesView = null!;
-        private PaymentsView _paymentsView = null!;
         private CustomersView _customersView = null!;
         private StaffSupportView _supportView = null!;
         private Label? _lblSyncBadge;
@@ -48,7 +47,6 @@ namespace ManagerUI.UI.Staff
             }
             _lblSubHeader.Text = $"STAFF • {_tenant.ToUpper()} ({sub.PlanCode})";
             await _purchasesView.ReloadAsync();
-            await _paymentsView.ReloadAsync();
             await _customersView.ReloadAsync();
             await _supportView.ReloadAsync();
             var sync = await _apiService.GetSyncStatusAsync();
@@ -100,9 +98,8 @@ namespace ManagerUI.UI.Staff
             pnlSidebar.Controls.Add(_lblSubHeader);
 
             var btnFirst = DialogHelper.CreateSidebarButton(pnlSidebar, "🛒  Customer Purchases", 120, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_purchasesView); await _purchasesView.ReloadAsync(); }, 50);
-            DialogHelper.CreateSidebarButton(pnlSidebar, "💳  Payments", 175, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_paymentsView); await _paymentsView.ReloadAsync(); }, 50);
-            DialogHelper.CreateSidebarButton(pnlSidebar, "👥  Customer Records", 230, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_customersView); await _customersView.ReloadAsync(); }, 50);
-            DialogHelper.CreateSidebarButton(pnlSidebar, "💬  Customer Support", 285, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_supportView); await _supportView.ReloadAsync(); }, 50);
+            DialogHelper.CreateSidebarButton(pnlSidebar, "👥  Customer Records", 175, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_customersView); await _customersView.ReloadAsync(); }, 50);
+            DialogHelper.CreateSidebarButton(pnlSidebar, "💬  Complaints, Feedback & Inquiry", 230, _sidebarColor, _primaryColor, async (_, _) => { ShowView(_supportView); await _supportView.ReloadAsync(); }, 50);
 
             _lblSyncBadge = new Label
             {
@@ -135,11 +132,10 @@ namespace ManagerUI.UI.Staff
             _pnlMainContent.BringToFront();
 
             _purchasesView = new PurchasesView(_apiService);
-            _paymentsView = new PaymentsView(_apiService);
             _customersView = new CustomersView(_apiService);
             _supportView = new StaffSupportView(_apiService);
 
-            _pnlMainContent.Controls.AddRange(new Control[] { _purchasesView, _paymentsView, _customersView, _supportView });
+            _pnlMainContent.Controls.AddRange(new Control[] { _purchasesView, _customersView, _supportView });
             DialogHelper.ActivateSidebarButton(pnlSidebar, btnFirst, _sidebarColor, _primaryColor);
             ShowView(_purchasesView);
         }

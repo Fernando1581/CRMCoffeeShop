@@ -22,6 +22,7 @@ namespace CRMCoffeeShop.infrastructure.data
 
         // --- Facilities ---
         public DbSet<FunctionRoom> FunctionRooms => Set<FunctionRoom>();
+        public DbSet<StoreBranch> StoreBranches => Set<StoreBranch>();
 
         // --- Analytics ---
         public DbSet<BiActionRecord> BiActionRecords => Set<BiActionRecord>();
@@ -96,7 +97,6 @@ namespace CRMCoffeeShop.infrastructure.data
                 e.Property(x => x.ReasonForCreation).HasMaxLength(1000);
                 e.Property(x => x.SupportingEvidence).HasMaxLength(2000);
                 e.Property(x => x.StrategicObjective).HasMaxLength(1000);
-                e.Property(x => x.SourceKpi).HasMaxLength(100);
             });
 
             modelBuilder.Entity<EmailCampaign>(e =>
@@ -106,8 +106,6 @@ namespace CRMCoffeeShop.infrastructure.data
                 e.Property(x => x.Subject).IsRequired().HasMaxLength(200);
                 e.Property(x => x.TemplateKey).HasMaxLength(100);
                 e.Property(x => x.TargetSegment).IsRequired().HasMaxLength(50);
-                e.Property(x => x.RecipientMode).IsRequired().HasMaxLength(30);
-                e.Property(x => x.SelectedCustomerIdsJson).IsRequired();
                 e.Property(x => x.Status).IsRequired().HasMaxLength(30);
                 e.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100);
                 e.HasIndex(x => new { x.Status, x.ScheduledAt });
@@ -120,8 +118,6 @@ namespace CRMCoffeeShop.infrastructure.data
                 e.HasIndex(x => x.SyncId).IsUnique();
                 e.HasIndex(x => x.CustomerId);
                 e.Property(x => x.TotalAmount).HasPrecision(18, 2);
-                e.Property(x => x.PromotionDiscount).HasPrecision(18, 2);
-                e.HasOne(x => x.Promotion).WithMany().HasForeignKey(x => x.PromotionId).OnDelete(DeleteBehavior.Restrict);
                 e.HasOne(x => x.Customer).WithMany(c => c.Purchases).HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
             });
 
@@ -156,6 +152,17 @@ namespace CRMCoffeeShop.infrastructure.data
                 e.Property(x => x.LastActionReason).HasMaxLength(500);
                 e.HasOne(x => x.Customer).WithMany(c => c.Payments).HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
                 e.HasOne(x => x.Purchase).WithMany(p => p.Payments).HasForeignKey(x => x.PurchaseId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<StoreBranch>(e =>
+            {
+                e.HasKey(x => x.StoreBranchId);
+                e.HasIndex(x => x.BranchCode).IsUnique();
+                e.Property(x => x.BranchCode).IsRequired().HasMaxLength(20);
+                e.Property(x => x.BranchName).IsRequired().HasMaxLength(150);
+                e.Property(x => x.Address).IsRequired().HasMaxLength(300);
+                e.Property(x => x.ContactNumber).HasMaxLength(30);
+                e.Property(x => x.BranchManagerName).HasMaxLength(150);
             });
 
             // 10) FunctionRoom

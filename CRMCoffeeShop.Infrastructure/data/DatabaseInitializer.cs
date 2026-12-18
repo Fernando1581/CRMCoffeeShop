@@ -204,6 +204,26 @@ END";
                 masterDb.SaveChanges();
             }
 
+            var enterprisePlanForActions = masterDb.SubscriptionPlans
+                .FirstOrDefault(p => p.PlanCode == "ENTERPRISE");
+            foreach (var plan in masterDb.SubscriptionPlans.ToList())
+            {
+                var existingActions = masterDb.SubscriptionPlanFeatures
+                    .FirstOrDefault(f => f.SubscriptionPlanId == plan.SubscriptionPlanId &&
+                                         f.FeatureKey == SubscriptionFeatureKeys.Actions);
+                if (existingActions == null)
+                {
+                    masterDb.SubscriptionPlanFeatures.Add(new SubscriptionPlanFeature
+                    {
+                        SubscriptionPlanId = plan.SubscriptionPlanId,
+                        FeatureKey = SubscriptionFeatureKeys.Actions,
+                        IsEnabled = enterprisePlanForActions != null &&
+                                    plan.SubscriptionPlanId == enterprisePlanForActions.SubscriptionPlanId
+                    });
+                }
+            }
+            masterDb.SaveChanges();
+
             var plansByCode = masterDb.SubscriptionPlans
                 .AsNoTracking()
                 .ToDictionary(p => p.PlanCode, p => p.SubscriptionPlanId, StringComparer.OrdinalIgnoreCase);
@@ -254,6 +274,24 @@ END";
         private static void EnsureExtendedSchemaAndBackfill(TenantCrmDbContext db, string tenant)
         {
             const string schemaSql = @"
+IF OBJECT_ID(N'[dbo].[StoreBranches]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[StoreBranches] (
+        [StoreBranchId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [BranchCode] NVARCHAR(20) NOT NULL,
+        [BranchName] NVARCHAR(150) NOT NULL,
+        [Address] NVARCHAR(300) NOT NULL,
+        [ContactNumber] NVARCHAR(30) NOT NULL DEFAULT N'',
+        [BranchManagerName] NVARCHAR(150) NOT NULL DEFAULT N'',
+        [IsActive] BIT NOT NULL DEFAULT 1,
+        [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+        [SyncId] UNIQUEIDENTIFIER NOT NULL,
+        [UpdatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+        [IsSynced] BIT NOT NULL DEFAULT 0,
+        CONSTRAINT [UQ_StoreBranches_BranchCode] UNIQUE ([BranchCode])
+    );
+END
+
 IF OBJECT_ID(N'[dbo].[Payments]', N'U') IS NULL
 BEGIN
     CREATE TABLE [dbo].[Payments] (
@@ -294,22 +332,6 @@ IF COL_LENGTH('dbo.Promotions', 'SupportingEvidence') IS NULL
     ALTER TABLE [dbo].[Promotions] ADD [SupportingEvidence] NVARCHAR(2000) NOT NULL DEFAULT N'';
 IF COL_LENGTH('dbo.Promotions', 'StrategicObjective') IS NULL
     ALTER TABLE [dbo].[Promotions] ADD [StrategicObjective] NVARCHAR(1000) NOT NULL DEFAULT N'';
-IF COL_LENGTH('dbo.Purchases', 'PromotionId') IS NULL
-    ALTER TABLE [dbo].[Purchases] ADD [PromotionId] INT NULL;
-IF COL_LENGTH('dbo.Purchases', 'PromotionDiscount') IS NULL
-    ALTER TABLE [dbo].[Purchases] ADD [PromotionDiscount] DECIMAL(18,2) NOT NULL CONSTRAINT [DF_Purchases_PromotionDiscount] DEFAULT 0;
-IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = 'FK_Purchases_Promotions_PromotionId')
-    ALTER TABLE [dbo].[Purchases] ADD CONSTRAINT [FK_Purchases_Promotions_PromotionId] FOREIGN KEY ([PromotionId]) REFERENCES [dbo].[Promotions]([PromotionId]) ON DELETE NO ACTION;
-
-IF COL_LENGTH('dbo.Promotions', 'SourceKpi') IS NULL
-    ALTER TABLE [dbo].[Promotions] ADD [SourceKpi] NVARCHAR(100) NOT NULL CONSTRAINT [DF_Promotions_SourceKpi] DEFAULT N'';
-IF COL_LENGTH('dbo.Promotions', 'BiAnalysisDate') IS NULL
-    ALTER TABLE [dbo].[Promotions] ADD [BiAnalysisDate] DATETIME2 NULL;
-IF COL_LENGTH('dbo.Promotions', 'BiFromDate') IS NULL
-    ALTER TABLE [dbo].[Promotions] ADD [BiFromDate] DATETIME2 NULL;
-IF COL_LENGTH('dbo.Promotions', 'BiToDate') IS NULL
-    ALTER TABLE [dbo].[Promotions] ADD [BiToDate] DATETIME2 NULL;
-
 IF COL_LENGTH('dbo.Customers', 'EmailConsent') IS NULL
     ALTER TABLE [dbo].[Customers] ADD [EmailConsent] BIT NOT NULL CONSTRAINT [DF_Customers_EmailConsent] DEFAULT 0;
 IF COL_LENGTH('dbo.Customers', 'UnsubscribedAt') IS NULL
@@ -405,15 +427,7 @@ BEGIN
         [IsSynced] BIT NOT NULL DEFAULT 0,
         CONSTRAINT [UQ_BiActionRecords_ActionKey] UNIQUE ([ActionKey])
     );
-END
-
-IF COL_LENGTH('dbo.EmailCampaigns', 'FailedCount') IS NULL
-    ALTER TABLE [dbo].[EmailCampaigns] ADD [FailedCount] INT NOT NULL CONSTRAINT [DF_EmailCampaigns_FailedCount] DEFAULT 0;
-IF COL_LENGTH('dbo.EmailCampaigns', 'RecipientMode') IS NULL
-    ALTER TABLE [dbo].[EmailCampaigns] ADD [RecipientMode] NVARCHAR(30) NOT NULL CONSTRAINT [DF_EmailCampaigns_RecipientMode] DEFAULT N'Segment';
-IF COL_LENGTH('dbo.EmailCampaigns', 'SelectedCustomerIdsJson') IS NULL
-    ALTER TABLE [dbo].[EmailCampaigns] ADD [SelectedCustomerIdsJson] NVARCHAR(MAX) NOT NULL CONSTRAINT [DF_EmailCampaigns_SelectedCustomerIdsJson] DEFAULT N'[]';
-";
+END";
             db.Database.ExecuteSqlRaw(schemaSql);
 
             var unlinkedPurchases = db.Purchases

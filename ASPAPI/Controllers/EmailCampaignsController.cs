@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Threading.Tasks;
 using CRMCoffeeShop.api.Dtos;
+using CRMCoffeeShop.api.Security;
+using CRMCoffeeShop.domain.entities;
 using CRMCoffeeShop.api.Services;
 using Microsoft.AspNetCore.Mvc;
 
@@ -23,14 +25,6 @@ public class EmailCampaignsController : ControllerBase
     public async Task<IActionResult> PreviewRecipients([FromQuery] string segment = "All")
     {
         try { return Ok(await _service.PreviewRecipientsAsync(segment)); }
-        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
-        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
-    }
-
-    [HttpPost("manager/email-campaigns/recipients/preview")]
-    public async Task<IActionResult> PreviewRecipients([FromBody] EmailRecipientPreviewRequest request)
-    {
-        try { return Ok(await _service.PreviewRecipientsAsync(request)); }
         catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
         catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
     }

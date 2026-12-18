@@ -6,143 +6,69 @@ using System.Windows.Forms;
 using ManagerUI.Services;
 using ManagerUI.UI.Shared;
 
-namespace ManagerUI.UI.Admin
+namespace ManagerUI.UI.Admin;
+
+public sealed class AdminBranchesView : UserControl
 {
-    public class AdminBranchesView : UserControl
+    private readonly ApiService _api;
+    private readonly DataGridView _grid;
+    private readonly Label _status;
+    private List<StoreBranchClientDto> _branches = new();
+
+    public AdminBranchesView(ApiService api)
     {
-        private readonly ApiService _apiService;
-        private readonly DataGridView _grid;
-        private List<BranchItemClientDto> _branches = new();
-
-        public AdminBranchesView(ApiService apiService)
+        _api = api; Dock = DockStyle.Fill; BackColor = DialogHelper.BgColor;
+        var layout = DialogHelper.CreatePageLayout("Physical Branch Management", out var toolbar);
+        var add = DialogHelper.CreatePrimaryButton("+ Add Branch", 145, 38);
+        add.Dock = DockStyle.Right; add.Click += async (_, _) => await ShowBranchDialogAsync(null); toolbar.Controls.Add(add);
+        _status = new Label { Dock = DockStyle.Bottom, Height = 28, ForeColor = Color.DimGray, TextAlign = ContentAlignment.MiddleLeft };
+        _grid = DialogHelper.CreateCenteredGrid();
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(StoreBranchClientDto.BranchCode), HeaderText = "Branch Code", FillWeight = 15 });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(StoreBranchClientDto.BranchName), HeaderText = "Branch Name", FillWeight = 22 });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(StoreBranchClientDto.Address), HeaderText = "Address", FillWeight = 30 });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(StoreBranchClientDto.BranchManagerName), HeaderText = "Branch Manager", FillWeight = 18 });
+        _grid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = nameof(StoreBranchClientDto.IsActive), HeaderText = "Active", FillWeight = 8 });
+        _grid.Columns.Add(new DataGridViewButtonColumn { Name = "EditBranch", HeaderText = "Edit", Text = "Edit", UseColumnTextForButtonValue = true, FillWeight = 7 });
+        _grid.CellContentClick += async (_, e) =>
         {
-            _apiService = apiService;
-            Dock = DockStyle.Fill;
-            BackColor = DialogHelper.BgColor;
+            if (e.RowIndex < 0 || _grid.Columns[e.ColumnIndex].Name != "EditBranch") return;
+            if (_grid.Rows[e.RowIndex].DataBoundItem is StoreBranchClientDto item) await ShowBranchDialogAsync(item);
+        };
+        layout.Controls.Add(_grid, 0, 2); Controls.Add(layout); Controls.Add(_status);
+    }
 
-            bool isSuperAdmin = _apiService.Role.Equals("Super Admin", StringComparison.OrdinalIgnoreCase);
-            var tlp = DialogHelper.CreatePageLayout("Branch / Tenant Management", out var toolbar);
+    public async Task ReloadAsync()
+    {
+        _status.Text = "Loading physical branches...";
+        try { _branches = await _api.GetStoreBranchesAsync() ?? new(); _grid.DataSource = null; _grid.DataSource = _branches; _status.Text = $"{_branches.Count:N0} physical branch(es)"; }
+        catch (Exception ex) { _branches = new(); _grid.DataSource = null; _status.Text = "Unable to load branches"; DialogHelper.ShowError(ex.Message); }
+    }
 
-            if (isSuperAdmin)
+    private async Task ShowBranchDialogAsync(StoreBranchClientDto? current)
+    {
+        using var dialog = DialogHelper.CreateStandardModal(current == null ? "Add Physical Branch" : "Edit Physical Branch", 520, 390);
+        Label MakeLabel(string text, int y) => new() { Text = text, Location = new Point(20, y), AutoSize = true };
+        TextBox MakeText(string value, int y, bool readOnly = false) => new() { Text = value, Location = new Point(180, y - 3), Width = 300, ReadOnly = readOnly };
+        var code = MakeText(current?.BranchCode ?? string.Empty, 58, current != null);
+        var name = MakeText(current?.BranchName ?? string.Empty, 98);
+        var address = MakeText(current?.Address ?? string.Empty, 138);
+        var phone = MakeText(current?.ContactNumber ?? string.Empty, 178);
+        var manager = MakeText(current?.BranchManagerName ?? string.Empty, 218);
+        var active = new CheckBox { Text = "Branch is active", Checked = current?.IsActive ?? true, Location = new Point(180, 250), AutoSize = true };
+        var save = DialogHelper.CreatePrimaryButton("Save Branch", 460, 40); save.Location = new Point(20, 300);
+        dialog.Controls.AddRange(new Control[] { MakeLabel("Branch Code", 58), code, MakeLabel("Branch Name", 98), name, MakeLabel("Address", 138), address, MakeLabel("Contact Number", 178), phone, MakeLabel("Branch Manager", 218), manager, active, save });
+        save.Click += async (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(code.Text) || string.IsNullOrWhiteSpace(name.Text)) { DialogHelper.ShowError("Branch code and branch name are required."); return; }
+            save.Enabled = false;
+            try
             {
-                var btnAdd = DialogHelper.CreatePrimaryButton("+ Add Branch", 150, 38);
-                btnAdd.Dock = DockStyle.Right;
-                btnAdd.Click += (_, _) => ShowBranchModal(null);
-                toolbar.Controls.Add(btnAdd);
+                await _api.SaveStoreBranchAsync(new StoreBranchClientDto { StoreBranchId = current?.StoreBranchId ?? 0, BranchCode = code.Text.Trim(), BranchName = name.Text.Trim(), Address = address.Text.Trim(), ContactNumber = phone.Text.Trim(), BranchManagerName = manager.Text.Trim(), IsActive = active.Checked });
+                dialog.DialogResult = DialogResult.OK; dialog.Close(); await ReloadAsync(); DialogHelper.ShowSuccess("Physical branch saved.");
             }
-
-            _grid = DialogHelper.CreateCenteredGrid();
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CompanyCode", HeaderText = "Tenant Code", FillWeight = 22 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "CompanyName", HeaderText = "Branch Name", FillWeight = 54 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "IsActive", HeaderText = "Active", FillWeight = 14 });
-            _grid.Columns.Add(new DataGridViewButtonColumn
-            {
-                Name = "colEdit",
-                HeaderText = "Edit",
-                Text = "✏️",
-                UseColumnTextForButtonValue = true,
-                FillWeight = 10
-            });
-
-            _grid.CellContentClick += (_, e) =>
-            {
-                if (e.RowIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == "colEdit" &&
-                    _grid.Rows[e.RowIndex].DataBoundItem is BranchItemClientDto selected)
-                {
-                    ShowBranchModal(selected);
-                }
-            };
-
-            tlp.Controls.Add(_grid, 0, 2);
-            Controls.Add(tlp);
-        }
-
-        public async Task ReloadAsync()
-        {
-            _branches = await _apiService.GetBranchesListAsync();
-            _grid.DataSource = null;
-            _grid.DataSource = _branches;
-        }
-
-        private void ShowBranchModal(BranchItemClientDto? existing)
-        {
-            bool isSuperAdmin = _apiService.Role.Equals("Super Admin", StringComparison.OrdinalIgnoreCase);
-
-            using var modal = DialogHelper.CreateStandardModal(
-                existing == null ? "Add New Tenant / Branch" : $"Edit Branch: {existing.CompanyCode}",
-                430,
-                300);
-
-            var lblCode = new Label { Text = "Tenant Code (e.g., TenantD):", Location = new Point(20, 55), AutoSize = true };
-            var txtCode = new TextBox
-            {
-                Location = new Point(20, 77),
-                Width = 380,
-                Text = existing?.CompanyCode ?? string.Empty,
-                ReadOnly = existing != null
-            };
-
-            var lblName = new Label { Text = "Branch / Organization Name:", Location = new Point(20, 115), AutoSize = true };
-            var txtName = new TextBox
-            {
-                Location = new Point(20, 137),
-                Width = 380,
-                Text = existing?.CompanyName ?? string.Empty
-            };
-
-            var chkActive = new CheckBox
-            {
-                Text = "Branch Active",
-                Location = new Point(20, 175),
-                AutoSize = true,
-                Checked = existing?.IsActive ?? true,
-                Enabled = isSuperAdmin
-            };
-
-            var btnSave = DialogHelper.CreatePrimaryButton(
-                existing == null ? "Create Tenant & Branch" : "Save Branch Changes",
-                380,
-                40);
-            btnSave.Location = new Point(20, 212);
-
-            btnSave.Click += async (_, _) =>
-            {
-                if (string.IsNullOrWhiteSpace(txtCode.Text) || string.IsNullOrWhiteSpace(txtName.Text))
-                {
-                    DialogHelper.ShowError("Tenant Code and Branch Name are required.");
-                    return;
-                }
-
-                btnSave.Enabled = false;
-                try
-                {
-                    await _apiService.SaveBranchItemAsync(new BranchItemClientDto
-                    {
-                        CompanyId = existing?.CompanyId ?? 0,
-                        CompanyCode = txtCode.Text.Trim(),
-                        CompanyName = txtName.Text.Trim(),
-                        IsActive = chkActive.Checked
-                    });
-
-                    DialogHelper.ShowSuccess(existing == null
-                        ? $"Tenant '{txtCode.Text.Trim()}' created and initialized."
-                        : $"Branch '{txtName.Text.Trim()}' updated.");
-                    modal.DialogResult = DialogResult.OK;
-                    await ReloadAsync();
-                }
-                catch (Exception ex)
-                {
-                    DialogHelper.ShowError(ex.Message);
-                }
-                finally
-                {
-                    btnSave.Enabled = true;
-                }
-            };
-
-            modal.Controls.AddRange(new Control[] { lblCode, txtCode, lblName, txtName, chkActive, btnSave });
-            modal.ClientSize = new Size(modal.ClientSize.Width, btnSave.Bottom + 20);
-            modal.ShowDialog();
-        }
+            catch (Exception ex) { DialogHelper.ShowError(ex.Message); }
+            finally { save.Enabled = true; }
+        };
+        dialog.ShowDialog(FindForm());
     }
 }

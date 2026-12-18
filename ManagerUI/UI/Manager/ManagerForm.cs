@@ -1,14 +1,16 @@
-﻿using System;
+﻿
+using CRMCoffeeShop.domain.entities;
+using ManagerUI.Services;
+using ManagerUI.UI.Shared;
+using ManagerUI.UI.Staff;
+using Microsoft.AspNetCore.SignalR;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using CRMCoffeeShop.domain.entities;
-using ManagerUI.Services;
-using ManagerUI.UI.Shared;
-using ManagerUI.UI.Staff;
 
 namespace ManagerUI.UI.Manager
 {
@@ -55,23 +57,33 @@ namespace ManagerUI.UI.Manager
         {
             try
             {
-                var sub = await _apiService.GetMySubscriptionAsync(forceRefresh: true);
-                if (sub == null || !sub.IsValid)
+                var subscription = await _apiService.GetMySubscriptionAsync(forceRefresh: true);
+
+                if (subscription == null || !subscription.IsValid)
                 {
                     DialogHelper.ShowError(
-                        $"Subscription Inactive ({sub?.EffectiveStatus ?? "Unassigned"}).\n" +
+                        $"Subscription Inactive ({subscription?.EffectiveStatus ?? "Unassigned"}).\n" +
                         "Please contact your organization administrator or Super Admin.");
+
                     Close();
                     return;
                 }
-                _currentSubscription = sub;
+
+                _currentSubscription = subscription;
                 _lblSubHeader.Text = $"MANAGER • {_tenant.ToUpper()}";
-                _lblPlanBadge.Text = $"PLAN: {sub.PlanCode.ToUpper()}";
-                BuildDynamicNavigation(sub);
-                await ReloadAllViewsAsync(sub);
+                _lblPlanBadge.Text = $"PLAN: {subscription.PlanCode.ToUpper()}";
+
+                BuildDynamicNavigation(subscription);
+                await ReloadAllViewsAsync(subscription);
+
                 var sync = await _apiService.GetSyncStatusAsync();
-                _lblSyncBadge.Text = sync.IsCloudReachable ? "● Cloud Backup Connected" : "● Local DB Active";
-                _lblSyncBadge.ForeColor = sync.IsCloudReachable ? Color.LightGreen : Color.Gold;
+                _lblSyncBadge.Text = sync.IsCloudReachable
+                    ? "● Cloud Backup Connected"
+                    : "● Local DB Active";
+
+                _lblSyncBadge.ForeColor = sync.IsCloudReachable
+                    ? Color.LightGreen
+                    : Color.Gold;
             }
             catch (Exception ex)
             {
@@ -79,19 +91,29 @@ namespace ManagerUI.UI.Manager
             }
         }
 
-        private async Task ReloadAllViewsAsync(TenantSubscriptionClientDto? sub)
+        private async Task ReloadAllViewsAsync(TenantSubscriptionClientDto? subscription)
         {
             await _biView.ReloadAsync();
-            await _emailCampaignsView.ReloadAsync();
+
+            if (subscription?.HasFeature(SubscriptionFeatureKeys.Actions) == true)
+                await _emailCampaignsView.ReloadAsync();
+
             await _customersView.ReloadAsync();
             await _purchasesView.ReloadAsync();
             await _paymentsView.ReloadAsync();
             await _productsView.ReloadAsync();
             await SafeReloadViewAsync(_supportView);
-            await _retentionView.ReloadAsync();
+
+            if (subscription?.HasFeature(SubscriptionFeatureKeys.Actions) == true)
+                await _retentionView.ReloadAsync();
+
             await _auditView.ReloadAsync();
-            if (sub == null || sub.HasFeature(SubscriptionFeatureKeys.AdvancedReports))
+
+            if (subscription == null ||
+                subscription.HasFeature(SubscriptionFeatureKeys.AdvancedReports))
+            {
                 await _reportsView.ReloadAsync();
+            }
         }
 
         private void SetupUI()
@@ -101,7 +123,13 @@ namespace ManagerUI.UI.Manager
             BackColor = DialogHelper.BgColor;
             Font = new Font("Segoe UI", 10f);
 
-            _pnlSidebar = new Panel { Dock = DockStyle.Left, Width = 250, BackColor = _sidebarColor };
+            _pnlSidebar = new Panel
+            {
+                Dock = DockStyle.Left,
+                Width = 250,
+                BackColor = _sidebarColor
+            };
+
             Controls.Add(_pnlSidebar);
 
             _pnlSidebar.Controls.Add(new PictureBox
@@ -134,6 +162,7 @@ namespace ManagerUI.UI.Manager
                 Height = 15,
                 AutoEllipsis = true
             };
+
             _pnlSidebar.Controls.Add(_lblSubHeader);
 
             _lblPlanBadge = new Label
@@ -146,6 +175,7 @@ namespace ManagerUI.UI.Manager
                 Height = 14,
                 AutoEllipsis = true
             };
+
             _pnlSidebar.Controls.Add(_lblPlanBadge);
 
             _lblSyncBadge = new Label
@@ -157,6 +187,7 @@ namespace ManagerUI.UI.Manager
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleCenter
             };
+
             _pnlSidebar.Controls.Add(_lblSyncBadge);
 
             var btnLogout = new Button
@@ -170,11 +201,16 @@ namespace ManagerUI.UI.Manager
                 TextAlign = ContentAlignment.MiddleLeft,
                 Padding = new Padding(30, 0, 0, 0)
             };
+
             btnLogout.FlatAppearance.BorderSize = 0;
             btnLogout.Click += (_, _) => Close();
             _pnlSidebar.Controls.Add(btnLogout);
 
-            _pnlMainContent = new Panel { Dock = DockStyle.Fill };
+            _pnlMainContent = new Panel
+            {
+                Dock = DockStyle.Fill
+            };
+
             Controls.Add(_pnlMainContent);
             _pnlMainContent.BringToFront();
 
@@ -190,28 +226,60 @@ namespace ManagerUI.UI.Manager
             _auditView = new AuditLogsView(_apiService, "Branch Activity & Audit Logs");
 
             WireDashboardNavigation();
+
             _pnlMainContent.Controls.AddRange(new Control[]
             {
-                _biView, _customersView, _purchasesView, _paymentsView,
-                _productsView, _supportView, _retentionView, _reportsView, _auditView,
+                _biView,
+                _customersView,
+                _purchasesView,
+                _paymentsView,
+                _productsView,
+                _supportView,
+                _retentionView,
+                _reportsView,
+                _auditView,
                 _emailCampaignsView
             });
+
             ShowView(_customersView);
         }
 
         private void WireDashboardNavigation()
         {
-            _biView.RefreshAllRequested += async () => await ReloadAllViewsAsync(_currentSubscription);
+            _biView.RefreshAllRequested += async () =>
+                await ReloadAllViewsAsync(_currentSubscription);
+
             _biView.NavigatePurchasesRequested += async () =>
-                await NavigateToViewAsync(_purchasesView, () => _purchasesView.ReloadAsync());
+                await NavigateToViewAsync(
+                    _purchasesView,
+                    () => _purchasesView.ReloadAsync());
+
             _biView.NavigatePaymentsRequested += async () =>
-                await NavigateToViewAsync(_paymentsView, () => _paymentsView.ReloadAsync());
+                await NavigateToViewAsync(
+                    _paymentsView,
+                    () => _paymentsView.ReloadAsync());
+
             _biView.NavigateProductsRequested += async () =>
-                await NavigateToViewAsync(_productsView, () => _productsView.ReloadAsync());
+                await NavigateToViewAsync(
+                    _productsView,
+                    () => _productsView.ReloadAsync());
+
             _biView.NavigateTicketsRequested += async () =>
-                await NavigateToViewAsync(_supportView, () => SafeReloadViewAsync(_supportView));
+                await NavigateToViewAsync(
+                    _supportView,
+                    () => SafeReloadViewAsync(_supportView));
+
             _biView.NavigateRetentionTabRequested += async tabIndex =>
             {
+                if (_currentSubscription?.HasFeature(
+                    SubscriptionFeatureKeys.Actions) != true)
+                {
+                    DialogHelper.ShowError(
+                        "Your current subscription does not include Actions.");
+
+                    return;
+                }
+
                 await NavigateToViewAsync(_retentionView, async () =>
                 {
                     await _retentionView.ReloadAsync();
@@ -220,88 +288,146 @@ namespace ManagerUI.UI.Manager
             };
         }
 
-        private async Task NavigateToViewAsync(UserControl target, Func<Task> reloadAction)
+        private async Task NavigateToViewAsync(
+            UserControl target,
+            Func<Task> reloadAction)
         {
             if (_navButtons.TryGetValue(target, out var navBtn))
-                DialogHelper.ActivateSidebarButton(_pnlSidebar, navBtn, _sidebarColor, _primaryColor);
+            {
+                DialogHelper.ActivateSidebarButton(
+                    _pnlSidebar,
+                    navBtn,
+                    _sidebarColor,
+                    _primaryColor);
+            }
+
             ShowView(target);
             await reloadAction();
         }
 
-        private void BuildDynamicNavigation(TenantSubscriptionClientDto sub)
+        private void BuildDynamicNavigation(TenantSubscriptionClientDto subscription)
         {
             _navButtons.Clear();
+
             var navItems = new List<(string Label, UserControl View, Func<Task> OnOpen)>();
-            navItems.Add(("🏠  Manager Dashboard", _biView, async () =>
-            {
-                ShowView(_biView);
-                await _biView.ReloadAsync();
-            }
-            ));
-            navItems.Add(("✉  EMAIL CAMPAIGNS", _emailCampaignsView, async () =>
-            {
-                ShowView(_emailCampaignsView);
-                await _emailCampaignsView.ReloadAsync();
-            }
-            ));
-            navItems.Add(("👥  Customer Records", _customersView, async () =>
-            {
-                ShowView(_customersView);
-                await _customersView.ReloadAsync();
-            }
-            ));
-            navItems.Add(("🛒  Customer Purchases", _purchasesView, async () =>
-            {
-                ShowView(_purchasesView);
-                await _purchasesView.ReloadAsync();
-            }
-            ));
-            navItems.Add(("💳  Payments", _paymentsView, async () =>
-            {
-                ShowView(_paymentsView);
-                await _paymentsView.ReloadAsync();
-            }
-            ));
-            navItems.Add(("☕  Products Catalog", _productsView, async () =>
-            {
-                ShowView(_productsView);
-                await _productsView.ReloadAsync();
-            }
-            ));
-            navItems.Add(("💬  Customer Support", _supportView, async () =>
-            {
-                ShowView(_supportView);
-                await SafeReloadViewAsync(_supportView);
-            }
-            ));
-            navItems.Add(("🏷️  Retention & Promotions", _retentionView, async () =>
-            {
-                ShowView(_retentionView);
-                await _retentionView.ReloadAsync();
-            }
-            ));
-            if (sub.HasFeature(SubscriptionFeatureKeys.AdvancedReports))
-            {
-                navItems.Add(("📈  Reports Center", _reportsView, async () =>
+
+            navItems.Add((
+                "🏠  Manager Dashboard",
+                _biView,
+                async () =>
                 {
-                    ShowView(_reportsView);
-                    await _reportsView.ReloadAsync();
+                    ShowView(_biView);
+                    await _biView.ReloadAsync();
                 }
+            ));
+
+            if (subscription.HasFeature(SubscriptionFeatureKeys.Actions))
+            {
+                navItems.Add((
+                    "✉️  Email Campaign",
+                    _emailCampaignsView,
+                    async () =>
+                    {
+                        ShowView(_emailCampaignsView);
+                        await _emailCampaignsView.ReloadAsync();
+                    }
                 ));
             }
-            navItems.Add(("📋  Audit Logs", _auditView, async () =>
+
+            navItems.Add((
+                "👥  Customer Records",
+                _customersView,
+                async () =>
+                {
+                    ShowView(_customersView);
+                    await _customersView.ReloadAsync();
+                }
+            ));
+
+            navItems.Add((
+                "🛒  Customer Purchases",
+                _purchasesView,
+                async () =>
+                {
+                    ShowView(_purchasesView);
+                    await _purchasesView.ReloadAsync();
+                }
+            ));
+
+            navItems.Add((
+                "💳  Payments",
+                _paymentsView,
+                async () =>
+                {
+                    ShowView(_paymentsView);
+                    await _paymentsView.ReloadAsync();
+                }
+            ));
+
+            navItems.Add((
+                "☕  Products Catalog",
+                _productsView,
+                async () =>
+                {
+                    ShowView(_productsView);
+                    await _productsView.ReloadAsync();
+                }
+            ));
+
+            navItems.Add((
+                "💬  Customer Support",
+                _supportView,
+                async () =>
+                {
+                    ShowView(_supportView);
+                    await SafeReloadViewAsync(_supportView);
+                }
+            ));
+
+            if (subscription.HasFeature(SubscriptionFeatureKeys.Actions))
             {
-                ShowView(_auditView);
-                await _auditView.ReloadAsync();
+                navItems.Add((
+                    "🎁  Customer Retention & Promotions",
+                    _retentionView,
+                    async () =>
+                    {
+                        ShowView(_retentionView);
+                        await _retentionView.ReloadAsync();
+                    }
+                ));
             }
+
+            if (subscription.HasFeature(SubscriptionFeatureKeys.AdvancedReports))
+            {
+                navItems.Add((
+                    "📈  Reports Center",
+                    _reportsView,
+                    async () =>
+                    {
+                        ShowView(_reportsView);
+                        await _reportsView.ReloadAsync();
+                    }
+                ));
+            }
+
+            navItems.Add((
+                "📋  Audit Logs",
+                _auditView,
+                async () =>
+                {
+                    ShowView(_auditView);
+                    await _auditView.ReloadAsync();
+                }
             ));
 
             int top = 96;
             Button? firstBtn = null;
             UserControl? defaultView = null;
+
             foreach (var item in navItems)
             {
                 var captured = item;
+
                 var btn = DialogHelper.CreateSidebarButton(
                     _pnlSidebar,
                     captured.Label,
@@ -320,27 +446,39 @@ namespace ManagerUI.UI.Manager
                         }
                     },
                     42);
+
                 btn.UseMnemonic = false;
                 _navButtons[captured.View] = btn;
+
                 if (firstBtn == null)
                 {
                     firstBtn = btn;
                     defaultView = captured.View;
                 }
+
                 top += 45;
             }
+
             if (firstBtn != null && defaultView != null)
             {
-                DialogHelper.ActivateSidebarButton(_pnlSidebar, firstBtn, _sidebarColor, _primaryColor);
+                DialogHelper.ActivateSidebarButton(
+                    _pnlSidebar,
+                    firstBtn,
+                    _sidebarColor,
+                    _primaryColor);
+
                 ShowView(defaultView);
             }
         }
 
         private void ShowView(UserControl target)
         {
-            if (_pnlMainContent == null) return;
-            foreach (Control c in _pnlMainContent.Controls)
-                c.Visible = c == target;
+            if (_pnlMainContent == null)
+                return;
+
+            foreach (Control control in _pnlMainContent.Controls)
+                control.Visible = control == target;
+
             target.BringToFront();
         }
 
@@ -348,17 +486,23 @@ namespace ManagerUI.UI.Manager
         {
             var methods = view.GetType()
                 .GetMethods(BindingFlags.Instance | BindingFlags.Public)
-                .Where(m => m.Name.Equals("ReloadAsync", StringComparison.OrdinalIgnoreCase))
-                .OrderBy(m => m.GetParameters().Length)
+                .Where(method =>
+                    method.Name.Equals(
+                        "ReloadAsync",
+                        StringComparison.OrdinalIgnoreCase))
+                .OrderBy(method => method.GetParameters().Length)
                 .ToList();
+
             foreach (var method in methods)
             {
                 var parameters = method.GetParameters();
-                if (parameters.All(p => p.IsOptional))
+
+                if (parameters.All(parameter => parameter.IsOptional))
                 {
                     var args = parameters.Length == 0
                         ? null
-                        : parameters.Select(p => p.DefaultValue).ToArray();
+                        : parameters.Select(parameter => parameter.DefaultValue).ToArray();
+
                     if (method.Invoke(view, args) is Task task)
                     {
                         await task;

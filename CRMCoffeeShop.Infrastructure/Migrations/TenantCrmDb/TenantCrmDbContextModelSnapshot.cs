@@ -22,6 +22,57 @@ namespace CRMCoffeeShop.infrastructure.Migrations.TenantCrmDb
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+
+            modelBuilder.Entity("CRMCoffeeShop.domain.entities.StoreBranch", b =>
+            {
+                b.Property<int>("StoreBranchId")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("StoreBranchId"));
+
+                b.Property<string>("Address")
+                    .IsRequired()
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<string>("BranchCode")
+                    .IsRequired()
+                    .HasMaxLength(40)
+                    .HasColumnType("nvarchar(40)");
+
+                b.Property<string>("BranchManagerName")
+                    .IsRequired()
+                    .HasMaxLength(150)
+                    .HasColumnType("nvarchar(150)");
+
+                b.Property<string>("BranchName")
+                    .IsRequired()
+                    .HasMaxLength(150)
+                    .HasColumnType("nvarchar(150)");
+
+                b.Property<string>("ContactNumber")
+                    .IsRequired()
+                    .HasMaxLength(40)
+                    .HasColumnType("nvarchar(40)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<bool>("IsActive")
+                    .HasColumnType("bit");
+
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("datetime2");
+
+                b.HasKey("StoreBranchId");
+
+                b.HasIndex("BranchCode")
+                    .IsUnique();
+
+                b.ToTable("StoreBranches");
+            });
+
             modelBuilder.Entity("CRMCoffeeShop.domain.entities.AuditLog", b =>
             {
                 b.Property<int>("AuditLogId")
@@ -471,17 +522,6 @@ namespace CRMCoffeeShop.infrastructure.Migrations.TenantCrmDb
 
                 b.Property<int>("CustomerId")
                     .HasColumnType("int");
-
-                b.Property<decimal>("DiscountAmount")
-                    .HasPrecision(18, 2)
-                    .HasColumnType("decimal(18,2)");
-
-                b.Property<int?>("PromotionId")
-                    .HasColumnType("int");
-
-                b.Property<decimal>("SubtotalBeforeDiscount")
-                    .HasPrecision(18, 2)
-                    .HasColumnType("decimal(18,2)");
 
                 b.Property<bool>("IsArchived")
                     .HasColumnType("bit");

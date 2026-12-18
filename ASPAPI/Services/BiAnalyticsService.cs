@@ -47,8 +47,11 @@ namespace CRMCoffeeShop.api.Services
             var previousStart = previousEnd.AddDays(-durationDays + 1);
             var current = await GetComprehensiveDashboardAsync(start, end);
             var previous = await GetComprehensiveDashboardAsync(previousStart, previousEnd);
+            using var tenantDb = _tenantProvider.CreateActiveDbContext();
+            var currentPaymentCount = await tenantDb.Payments.AsNoTracking().CountAsync(p => p.PaymentDate >= start && p.PaymentDate < end.AddDays(1) && p.Status != "Voided");
+            var previousPaymentCount = await tenantDb.Payments.AsNoTracking().CountAsync(p => p.PaymentDate >= previousStart && p.PaymentDate < previousEnd.AddDays(1) && p.Status != "Voided");
 
-            static decimal Value(ComprehensiveBiDashboardDto d, string key) => key.Trim().ToLowerInvariant() switch
+            static decimal Value(ComprehensiveBiDashboardDto d, string key, int paymentCount) => key.Trim().ToLowerInvariant() switch
             {
                 "totalcustomers" => d.TotalCustomers,
                 "newcustomers" => d.NewCustomers,
@@ -56,13 +59,16 @@ namespace CRMCoffeeShop.api.Services
                 "customerretentionrate" or "retentionrate" => d.CustomerRetentionRate,
                 "inactivecustomers" => d.InactiveCustomers,
                 "averagepurchasefrequency" => d.AveragePurchaseFrequency,
-                "productrevenue" => d.ProductDrilldowns.Sum(x => x.TotalRevenue),
+                "productrevenue" or "totalrevenue" => d.ProductDrilldowns.Sum(x => x.TotalRevenue),
+                "vipcustomers" => d.AllCustomerDetails.Count(x => string.Equals(x.Segment, "VIP", StringComparison.OrdinalIgnoreCase) || string.Equals(x.Segment, "High-Value", StringComparison.OrdinalIgnoreCase)),
+                "paymentvolume" => paymentCount,
                 "supporttickets" => d.SupportAnalysis.Sum(x => x.Value),
-                _ => throw new ArgumentException("Unsupported KPI. Supported metrics: TotalCustomers, NewCustomers, RepeatCustomers, CustomerRetentionRate, InactiveCustomers, AveragePurchaseFrequency, ProductRevenue, SupportTickets.")
+                "topspenders" => d.AllCustomerDetails.OrderByDescending(x => x.TotalSpent).FirstOrDefault()?.TotalSpent ?? 0m,
+                _ => throw new ArgumentException("Unsupported KPI. Supported metrics: TotalRevenue, VipCustomers, PaymentVolume, TopSpenders, TotalCustomers, NewCustomers, RepeatCustomers, CustomerRetentionRate, InactiveCustomers, AveragePurchaseFrequency, ProductRevenue, SupportTickets.")
             };
 
-            var currentValue = Value(current, metric);
-            var previousValue = Value(previous, metric);
+            var currentValue = Value(current, metric, currentPaymentCount);
+            var previousValue = Value(previous, metric, previousPaymentCount);
             var delta = currentValue - previousValue;
             decimal? percent = previousValue == 0 ? null : Math.Round(delta / Math.Abs(previousValue) * 100m, 2);
             var normalized = metric.Trim().ToLowerInvariant();
@@ -75,6 +81,10 @@ namespace CRMCoffeeShop.api.Services
                 "inactivecustomers" => "Inactive Customers",
                 "averagepurchasefrequency" => "Average Purchase Frequency",
                 "productrevenue" => "Product Revenue",
+                "totalrevenue" => "Total Revenue",
+                "vipcustomers" => "VIP / Loyal Customers",
+                "paymentvolume" => "Payment Transactions",
+                "topspenders" => "Top Customer Spend",
                 "supporttickets" => "Support Tickets",
                 _ => metric
             };
@@ -124,12 +134,34 @@ namespace CRMCoffeeShop.api.Services
                     action = "Review customer acquisition channels and consider a first-purchase campaign for eligible new customers.";
                     module = "Promotion";
                     break;
+                case "totalrevenue":
                 case "productrevenue":
                     observation = currentValue < previousValue
                         ? "Revenue from the leading products is lower than in the previous period."
                         : "Revenue from the leading products is stable or improving.";
                     action = "Review the highest-performing products and create a targeted promotion for relevant customer segments.";
                     module = "Promotion";
+                    break;
+                case "paymentvolume":
+                    observation = currentValue > previousValue
+                        ? "The number of recorded payment transactions increased in the selected period."
+                        : "The number of recorded payment transactions is stable or lower than the previous period.";
+                    action = "Compare payment volume with purchase count and sales value; investigate any gap between completed purchases and recorded payments.";
+                    module = "Payments";
+                    break;
+                case "vipcustomers":
+                    observation = currentValue > previousValue
+                        ? "The number of VIP and high-value customers increased."
+                        : "The VIP and high-value customer count is stable or lower.";
+                    action = "Review high-value customer purchase frequency and maintain engagement with targeted retention offers.";
+                    module = "Retention";
+                    break;
+                case "topspenders":
+                    observation = currentValue > previousValue
+                        ? "The highest customer lifetime spend represented in the selected dataset increased."
+                        : "The highest customer spend represented in the selected dataset is stable or lower.";
+                    action = "Review the leading customer's recent purchase history and avoid relying on a single high-spending customer for revenue stability.";
+                    module = "Customer Purchases";
                     break;
                 case "supporttickets":
                     observation = currentValue > previousValue
