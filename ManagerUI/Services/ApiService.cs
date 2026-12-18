@@ -30,9 +30,6 @@ namespace ManagerUI.Services
     public class PurchaseDto
     {
         public int PurchaseId { get; set; }
-        public int? PromotionId { get; set; }
-        public decimal DiscountAmount { get; set; }
-        public decimal SubtotalBeforeDiscount { get; set; }
         public int CustomerId { get; set; }
         public string CustomerName { get; set; } = string.Empty;
         public string PaymentMethod { get; set; } = "Cash";
@@ -41,6 +38,8 @@ namespace ManagerUI.Services
         public string? PaymentNotes { get; set; }
         public string ItemsSummary { get; set; } = string.Empty;
         public decimal TotalAmount { get; set; }
+        public int? PromotionId { get; set; }
+        public decimal PromotionDiscount { get; set; }
         public int PointsEarned { get; set; }
         public DateTime PurchaseDate { get; set; }
         public bool IsArchived { get; set; }
@@ -165,8 +164,7 @@ namespace ManagerUI.Services
                 customer.FirstName,
                 customer.MiddleName,
                 customer.LastName,
-                customer.EmailAddress,
-                customer.EmailConsent
+                customer.EmailAddress
             }));
 
         public async Task<(bool Success, string? Error)> UpdateCustomerWithDetailsAsync(Customer customer) =>
@@ -175,8 +173,7 @@ namespace ManagerUI.Services
                 customer.FirstName,
                 customer.MiddleName,
                 customer.LastName,
-                customer.EmailAddress,
-                customer.EmailConsent
+                customer.EmailAddress
             }));
 
         public async Task<(bool Success, string? Error)> ArchiveCustomerWithDetailsAsync(int id, string reason) =>
@@ -222,8 +219,13 @@ namespace ManagerUI.Services
             (await _http.PostAsJsonAsync($"manager/products/{id}/archive", new { Reason = reason })).IsSuccessStatusCode;
 
         // --- PURCHASES ---
-        public async Task<List<PurchaseDto>> GetPurchasesAsync(bool archived = false) =>
-            await GetSafeListAsync<PurchaseDto>($"manager/purchases?archived={archived}");
+        public async Task<List<PurchaseDto>> GetPurchasesAsync(bool archived = false, DateTime? fromDate = null, DateTime? toDate = null)
+        {
+            var query = $"manager/purchases?archived={archived}";
+            if (fromDate.HasValue) query += $"&fromDate={Uri.EscapeDataString(fromDate.Value.ToString("yyyy-MM-dd"))}";
+            if (toDate.HasValue) query += $"&toDate={Uri.EscapeDataString(toDate.Value.ToString("yyyy-MM-dd"))}";
+            return await GetSafeListAsync<PurchaseDto>(query);
+        }
 
         public async Task<PurchaseDto?> GetPurchaseByIdAsync(int id)
         {

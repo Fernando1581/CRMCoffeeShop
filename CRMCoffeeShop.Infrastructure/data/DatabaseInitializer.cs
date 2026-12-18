@@ -288,6 +288,57 @@ IF COL_LENGTH('dbo.Promotions', 'StartDate') IS NULL
     ALTER TABLE [dbo].[Promotions] ADD [StartDate] DATETIME2 NOT NULL DEFAULT GETUTCDATE();
 IF COL_LENGTH('dbo.Promotions', 'EndDate') IS NULL
     ALTER TABLE [dbo].[Promotions] ADD [EndDate] DATETIME2 NOT NULL DEFAULT DATEADD(day, 30, GETUTCDATE());
+IF COL_LENGTH('dbo.Promotions', 'ReasonForCreation') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [ReasonForCreation] NVARCHAR(1000) NOT NULL DEFAULT N'';
+IF COL_LENGTH('dbo.Promotions', 'SupportingEvidence') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [SupportingEvidence] NVARCHAR(2000) NOT NULL DEFAULT N'';
+IF COL_LENGTH('dbo.Promotions', 'StrategicObjective') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [StrategicObjective] NVARCHAR(1000) NOT NULL DEFAULT N'';
+IF COL_LENGTH('dbo.Purchases', 'PromotionId') IS NULL
+    ALTER TABLE [dbo].[Purchases] ADD [PromotionId] INT NULL;
+IF COL_LENGTH('dbo.Purchases', 'PromotionDiscount') IS NULL
+    ALTER TABLE [dbo].[Purchases] ADD [PromotionDiscount] DECIMAL(18,2) NOT NULL CONSTRAINT [DF_Purchases_PromotionDiscount] DEFAULT 0;
+IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = 'FK_Purchases_Promotions_PromotionId')
+    ALTER TABLE [dbo].[Purchases] ADD CONSTRAINT [FK_Purchases_Promotions_PromotionId] FOREIGN KEY ([PromotionId]) REFERENCES [dbo].[Promotions]([PromotionId]) ON DELETE NO ACTION;
+
+IF COL_LENGTH('dbo.Promotions', 'SourceKpi') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [SourceKpi] NVARCHAR(100) NOT NULL CONSTRAINT [DF_Promotions_SourceKpi] DEFAULT N'';
+IF COL_LENGTH('dbo.Promotions', 'BiAnalysisDate') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [BiAnalysisDate] DATETIME2 NULL;
+IF COL_LENGTH('dbo.Promotions', 'BiFromDate') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [BiFromDate] DATETIME2 NULL;
+IF COL_LENGTH('dbo.Promotions', 'BiToDate') IS NULL
+    ALTER TABLE [dbo].[Promotions] ADD [BiToDate] DATETIME2 NULL;
+
+IF COL_LENGTH('dbo.Customers', 'EmailConsent') IS NULL
+    ALTER TABLE [dbo].[Customers] ADD [EmailConsent] BIT NOT NULL CONSTRAINT [DF_Customers_EmailConsent] DEFAULT 0;
+IF COL_LENGTH('dbo.Customers', 'UnsubscribedAt') IS NULL
+    ALTER TABLE [dbo].[Customers] ADD [UnsubscribedAt] DATETIME2 NULL;
+
+IF OBJECT_ID(N'[dbo].[EmailCampaigns]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[EmailCampaigns] (
+        [EmailCampaignId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [CampaignName] NVARCHAR(200) NOT NULL,
+        [Subject] NVARCHAR(200) NOT NULL,
+        [TemplateKey] NVARCHAR(100) NOT NULL DEFAULT N'',
+        [BodyHtml] NVARCHAR(MAX) NOT NULL,
+        [PromotionId] INT NULL,
+        [TargetSegment] NVARCHAR(50) NOT NULL DEFAULT N'All',
+        [Status] NVARCHAR(30) NOT NULL DEFAULT N'Draft',
+        [ScheduledAt] DATETIME2 NULL,
+        [SentAt] DATETIME2 NULL,
+        [TargetedCount] INT NOT NULL DEFAULT 0,
+        [SentCount] INT NOT NULL DEFAULT 0,
+        [DeliveredCount] INT NOT NULL DEFAULT 0,
+        [OpenedCount] INT NOT NULL DEFAULT 0,
+        [ClickedCount] INT NOT NULL DEFAULT 0,
+        [BouncedCount] INT NOT NULL DEFAULT 0,
+        [CreatedBy] NVARCHAR(100) NOT NULL DEFAULT N'System',
+        [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+    );
+    CREATE INDEX [IX_EmailCampaigns_Status_ScheduledAt] ON [dbo].[EmailCampaigns]([Status], [ScheduledAt]);
+END
 
 IF OBJECT_ID(N'[dbo].[LoyaltyRewards]', N'U') IS NULL
 BEGIN
@@ -354,7 +405,15 @@ BEGIN
         [IsSynced] BIT NOT NULL DEFAULT 0,
         CONSTRAINT [UQ_BiActionRecords_ActionKey] UNIQUE ([ActionKey])
     );
-END";
+END
+
+IF COL_LENGTH('dbo.EmailCampaigns', 'FailedCount') IS NULL
+    ALTER TABLE [dbo].[EmailCampaigns] ADD [FailedCount] INT NOT NULL CONSTRAINT [DF_EmailCampaigns_FailedCount] DEFAULT 0;
+IF COL_LENGTH('dbo.EmailCampaigns', 'RecipientMode') IS NULL
+    ALTER TABLE [dbo].[EmailCampaigns] ADD [RecipientMode] NVARCHAR(30) NOT NULL CONSTRAINT [DF_EmailCampaigns_RecipientMode] DEFAULT N'Segment';
+IF COL_LENGTH('dbo.EmailCampaigns', 'SelectedCustomerIdsJson') IS NULL
+    ALTER TABLE [dbo].[EmailCampaigns] ADD [SelectedCustomerIdsJson] NVARCHAR(MAX) NOT NULL CONSTRAINT [DF_EmailCampaigns_SelectedCustomerIdsJson] DEFAULT N'[]';
+";
             db.Database.ExecuteSqlRaw(schemaSql);
 
             var unlinkedPurchases = db.Purchases

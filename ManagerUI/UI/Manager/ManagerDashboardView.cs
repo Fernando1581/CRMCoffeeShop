@@ -40,10 +40,16 @@ namespace ManagerUI.UI.Manager
         private readonly Label _lblKpi1, _lblKpi2, _lblKpi3, _lblKpi4;
         private readonly Label _lblStatus;
         private readonly Button _btnRefresh;
+        private readonly ComboBox _dashboardRange = new() { Width = 125, DropDownStyle = ComboBoxStyle.DropDownList };
+        private readonly DateTimePicker _dashboardFrom = new() { Width = 115, Format = DateTimePickerFormat.Short };
+        private readonly DateTimePicker _dashboardTo = new() { Width = 115, Format = DateTimePickerFormat.Short };
+        private readonly Button _btnApplyDateRange;
         private readonly Panel[] _chartCanvases = new Panel[6];
         private readonly ToolTip _chartToolTip = new();
 
         private readonly Panel _pnlDrilldownView;
+        private readonly Panel _pnlBiAnalysisView;
+        private readonly ManagerBiAnalyticsViewControl _biAnalysisView;
         private readonly Label _lblDrillTitle;
         private readonly Label _lblDrillSubtitle;
         private readonly Label _lblDrillBanner;
@@ -55,12 +61,6 @@ namespace ManagerUI.UI.Manager
         private DataTable _drilldownSourceTable = new();
         private Func<Task>? _currentFullModuleAction;
         private string _lastTooltipText = string.Empty;
-        private decimal _kpiRevenue;
-        private decimal _kpiRetentionRate;
-        private int _kpiVipCustomerCount;
-        private int _kpiInactiveCustomerCount;
-        private int _kpiTotalCustomerCount;
-        private int _inactiveThresholdDays = 30;
 
         private List<(int Year, int Month, string Label, decimal Value)> _monthlySalesSeries = new();
         private List<(int ProductId, string Label, decimal Value)> _topProductsSeries = new();
@@ -139,8 +139,19 @@ namespace ManagerUI.UI.Manager
             var pnlHeaderActions = new Panel
             {
                 Dock = DockStyle.Right,
-                Width = 360,
+                Width = 500,
                 Padding = new Padding(0, 6, 0, 10)
+            };
+
+            var btnDetailedAnalysis = CreateCompactActionButton("📊 Detailed BI Analysis", AccentCaramel, Color.White, 174, 34);
+            btnDetailedAnalysis.Dock = DockStyle.Right;
+            btnDetailedAnalysis.Click += async (_, _) =>
+            {
+                _pnlDashboardView.Visible = false;
+                _pnlDrilldownView.Visible = false;
+                _pnlBiAnalysisView.Visible = true;
+                _pnlBiAnalysisView.BringToFront();
+                await _biAnalysisView.ReloadAsync();
             };
 
             _btnRefresh = CreateCompactActionButton("↻ Refresh Data", CoffeeDark, Color.White, 132, 34);
@@ -164,6 +175,7 @@ namespace ManagerUI.UI.Manager
 
             pnlHeaderActions.Controls.Add(_lblStatus);
             pnlHeaderActions.Controls.Add(_btnRefresh);
+            pnlHeaderActions.Controls.Add(btnDetailedAnalysis);
 
             headerBar.Controls.Add(pnlHeaderTitles);
             headerBar.Controls.Add(pnlHeaderActions);
@@ -184,6 +196,41 @@ namespace ManagerUI.UI.Manager
                 BackColor = BgCanvas
             };
 
+            var dashboardDateFilter = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 48,
+                AutoSize = false,
+                WrapContents = false,
+                BackColor = BgCanvas,
+                Padding = new Padding(8, 6, 8, 4),
+                Margin = new Padding(0, 0, 0, 8)
+            };
+            _dashboardRange.Items.AddRange(new object[] { "Today", "This week", "This month", "This year", "Custom" });
+            _dashboardRange.SelectedItem = "This month";
+            _dashboardFrom.Value = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+            _dashboardTo.Value = DateTime.Today;
+            _dashboardFrom.Enabled = false;
+            _dashboardTo.Enabled = false;
+            _dashboardRange.SelectedIndexChanged += (_, _) => ApplyDashboardDatePreset();
+            _btnApplyDateRange = CreateCompactActionButton("Apply dates", CoffeeDark, Color.White, 105, 30);
+            _btnApplyDateRange.Click += async (_, _) =>
+            {
+                if (_dashboardFrom.Value.Date > _dashboardTo.Value.Date)
+                {
+                    MessageBox.Show("The start date must be on or before the end date.", "Invalid date range", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                await ReloadAsync();
+            };
+            dashboardDateFilter.Controls.Add(new Label { Text = "Reporting period", AutoSize = true, Padding = new Padding(0, 8, 0, 0), ForeColor = CoffeeMuted });
+            dashboardDateFilter.Controls.Add(_dashboardRange);
+            dashboardDateFilter.Controls.Add(new Label { Text = "From", AutoSize = true, Padding = new Padding(0, 8, 0, 0), ForeColor = CoffeeMuted });
+            dashboardDateFilter.Controls.Add(_dashboardFrom);
+            dashboardDateFilter.Controls.Add(new Label { Text = "To", AutoSize = true, Padding = new Padding(0, 8, 0, 0), ForeColor = CoffeeMuted });
+            dashboardDateFilter.Controls.Add(_dashboardTo);
+            dashboardDateFilter.Controls.Add(_btnApplyDateRange);
+
             // 1) KPI Section
             _tlpKpis = new TableLayoutPanel
             {
@@ -199,38 +246,38 @@ namespace ManagerUI.UI.Manager
 
             _kpiCards[0] = CreateKpiCard(
                 "TOTAL REVENUE",
-                "View revenue analysis →",
+                "Inspect completed sales →",
                 AccentEmerald,
                 out _lblKpi1,
-                () => { ShowKpiAnalysis(0); return Task.CompletedTask; });
+                () => { ShowRevenueDrilldown(); return Task.CompletedTask; });
 
             _kpiCards[1] = CreateKpiCard(
                 "RETENTION RATE",
-                "View retention analysis →",
+                "Inspect retention profiles →",
                 AccentGold,
                 out _lblKpi2,
-                () => { ShowKpiAnalysis(1); return Task.CompletedTask; });
+                () => { ShowRetentionAllCustomersDrilldown(); return Task.CompletedTask; });
 
             _kpiCards[2] = CreateKpiCard(
                 "VIP / LOYAL CUSTOMERS",
-                "View VIP customer analysis →",
+                "Inspect VIP members →",
                 AccentCaramel,
                 out _lblKpi3,
-                () => { ShowKpiAnalysis(2); return Task.CompletedTask; });
+                () => { ShowVipCustomersDrilldown(); return Task.CompletedTask; });
 
             _kpiCards[3] = CreateKpiCard(
                 "INACTIVE CUSTOMERS",
-                "View inactive customer analysis →",
+                "Inspect 30+ day inactive →",
                 AccentCoral,
                 out _lblKpi4,
-                () => { ShowKpiAnalysis(3); return Task.CompletedTask; });
+                () => { ShowInactiveCustomersDrilldown(); return Task.CompletedTask; });
 
             for (int i = 0; i < 4; i++)
                 _tlpKpis.Controls.Add(_kpiCards[i], i, 0);
 
             var lblSectionHint = new Label
             {
-                Text = "Analytics & Customer Insights  •  Click any KPI card or graph to open its analysis",
+                Text = "Analytics & Customer Insights  •  Click any card, bar, or slice to drill down into records",
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
                 ForeColor = CoffeeDark,
                 Dock = DockStyle.Top,
@@ -258,56 +305,56 @@ namespace ManagerUI.UI.Manager
             _graphCards[0] = CreateGraphCard(
                 0,
                 "Monthly Sales Revenue Trend",
-                "Click the graph or its card to view the monthly revenue analysis.",
+                "Click a month point to view that month's orders, or click the card for all sales.",
                 DrawMonthlySalesTrend,
                 HandleMonthlySalesChartClick,
                 GetMonthlySalesHoverText,
-                () => ShowGraphAnalysis(0));
+                () => ShowRevenueDrilldown());
 
             _graphCards[1] = CreateGraphCard(
                 1,
                 "Top 5 Best-Selling Products",
-                "Click the graph or its card to analyze the top-selling products.",
+                "Click a product bar to inspect matching orders and menu catalog details.",
                 DrawTopProductsChart,
                 HandleTopProductsChartClick,
                 GetTopProductsHoverText,
-                () => ShowGraphAnalysis(1));
+                () => ShowProductDrilldown(null, null));
 
             _graphCards[2] = CreateGraphCard(
                 2,
                 "Customer Retention Segments",
-                "Click the graph or its card to analyze the customer segment distribution.",
+                "Click any slice or legend item to filter customers by retention segment.",
                 DrawCustomerSegmentsPie,
                 HandleCustomerSegmentChartClick,
                 GetSegmentHoverText,
-                () => ShowGraphAnalysis(2));
+                ShowRetentionAllCustomersDrilldown);
 
             _graphCards[3] = CreateGraphCard(
                 3,
                 "Top 5 High-Spending Customers",
-                "Click the graph or its card to analyze the highest-spending customers.",
+                "Click a customer bar to view their order history and loyalty balance.",
                 DrawTopSpendersChart,
                 HandleTopSpendersChartClick,
                 GetTopSpendersHoverText,
-                () => ShowGraphAnalysis(3));
+                () => ShowTopSpenderDrilldown(null));
 
             _graphCards[4] = CreateGraphCard(
                 4,
                 "Payment Method Breakdown",
-                "Click the graph or its card to analyze payment method usage.",
+                "Click a payment method bar to inspect transactions for that payment type.",
                 DrawPaymentMethodsChart,
                 HandlePaymentMethodsChartClick,
                 GetPaymentMethodsHoverText,
-                () => ShowGraphAnalysis(4));
+                () => ShowPaymentMethodDrilldown(null));
 
             _graphCards[5] = CreateGraphCard(
                 5,
                 "Support Tickets by Type",
-                "Click the graph or its card to analyze support ticket categories.",
+                "Click a ticket category bar to inspect customer inquiries and feedback.",
                 DrawSupportBreakdownChart,
                 HandleSupportChartClick,
                 GetSupportHoverText,
-                () => ShowGraphAnalysis(5));
+                () => ShowSupportTypeDrilldown(null));
 
             for (int i = 0; i < 6; i++)
                 _tlpCharts.Controls.Add(_graphCards[i], i % 2, i / 2);
@@ -315,6 +362,7 @@ namespace ManagerUI.UI.Manager
             stackContent.Controls.Add(_tlpCharts);
             stackContent.Controls.Add(lblSectionHint);
             stackContent.Controls.Add(_tlpKpis);
+            stackContent.Controls.Add(dashboardDateFilter);
 
             _pnlScrollHost.Controls.Add(stackContent);
             _pnlScrollHost.Resize += (_, _) => ApplyResponsiveGridLayout();
@@ -455,6 +503,30 @@ namespace ManagerUI.UI.Manager
             _pnlDrilldownView.Controls.Add(drillFilterBar);
             _pnlDrilldownView.Controls.Add(drillHeader);
 
+            // Detailed BI is hosted INSIDE the Manager Dashboard control.
+            // It is not a separate Manager navigation page.
+            _pnlBiAnalysisView = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = BgCanvas,
+                Padding = new Padding(18),
+                Visible = false
+            };
+
+            var biHeader = new Panel { Dock = DockStyle.Top, Height = 46 };
+            var btnBackToOverview = CreateCompactActionButton("← Back to Dashboard Overview", SurfaceCard, CoffeeDark, 220, 34, BorderWarm);
+            btnBackToOverview.Dock = DockStyle.Left;
+            btnBackToOverview.Click += (_, _) => ReturnToDashboard();
+            biHeader.Controls.Add(btnBackToOverview);
+
+            _biAnalysisView = new ManagerBiAnalyticsViewControl(_apiService)
+            {
+                Dock = DockStyle.Fill
+            };
+            _pnlBiAnalysisView.Controls.Add(_biAnalysisView);
+            _pnlBiAnalysisView.Controls.Add(biHeader);
+
+            Controls.Add(_pnlBiAnalysisView);
             Controls.Add(_pnlDrilldownView);
             Controls.Add(_pnlDashboardView);
         }
@@ -513,8 +585,38 @@ namespace ManagerUI.UI.Manager
         public void ReturnToDashboard()
         {
             _pnlDrilldownView.Visible = false;
+            _pnlBiAnalysisView.Visible = false;
             _pnlDashboardView.Visible = true;
             _pnlDashboardView.BringToFront();
+        }
+
+        private void ApplyDashboardDatePreset()
+        {
+            var preset = _dashboardRange.SelectedItem?.ToString() ?? "Custom";
+            var today = DateTime.Today;
+            switch (preset)
+            {
+                case "Today":
+                    _dashboardFrom.Value = today; _dashboardTo.Value = today;
+                    _dashboardFrom.Enabled = _dashboardTo.Enabled = false;
+                    break;
+                case "This week":
+                    var weekStart = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+                    _dashboardFrom.Value = weekStart; _dashboardTo.Value = today;
+                    _dashboardFrom.Enabled = _dashboardTo.Enabled = false;
+                    break;
+                case "This month":
+                    _dashboardFrom.Value = new DateTime(today.Year, today.Month, 1); _dashboardTo.Value = today;
+                    _dashboardFrom.Enabled = _dashboardTo.Enabled = false;
+                    break;
+                case "This year":
+                    _dashboardFrom.Value = new DateTime(today.Year, 1, 1); _dashboardTo.Value = today;
+                    _dashboardFrom.Enabled = _dashboardTo.Enabled = false;
+                    break;
+                default:
+                    _dashboardFrom.Enabled = _dashboardTo.Enabled = true;
+                    break;
+            }
         }
 
         public async Task ReloadAsync(int inactiveThreshold = 30)
@@ -525,13 +627,16 @@ namespace ManagerUI.UI.Manager
 
             try
             {
+                var fromDate = _dashboardFrom.Value.Date;
+                var toDate = _dashboardTo.Value.Date;
+                if (fromDate > toDate) throw new InvalidOperationException("The dashboard start date must be on or before the end date.");
                 var productsTask = _apiService.GetProductsAsync();
                 var productsReportTask = _apiService.GetProductsReportListAsync();
-                var biDashboardTask = _apiService.GetComprehensiveBiDashboardAsync(inactiveDays: inactiveThreshold);
-                var purchasesTask = _apiService.GetPurchasesAsync();
-                var purchasesReportTask = _apiService.GetPurchasesReportListAsync();
-                var paymentsTask = _apiService.GetPaymentsAsync();
-                var paymentsReportTask = _apiService.GetPaymentsReportListAsync();
+                var biDashboardTask = _apiService.GetComprehensiveBiDashboardAsync(fromDate, toDate, inactiveThreshold);
+                var purchasesTask = _apiService.GetPurchasesAsync(fromDate: fromDate, toDate: toDate);
+                var purchasesReportTask = _apiService.GetPurchasesReportListAsync(fromDate, toDate);
+                var paymentsTask = _apiService.GetPaymentsAsync(fromDate: fromDate, toDate: toDate);
+                var paymentsReportTask = _apiService.GetPaymentsReportListAsync(fromDate, toDate);
                 var customersTask = _apiService.GetCustomersListAsync();
                 var ticketsTask = _apiService.GetSupportTicketsNormalizedAsync();
 
@@ -564,13 +669,6 @@ namespace ManagerUI.UI.Manager
                 int vipCount = biDashboard.AllCustomerDetails.Count(c =>
                     c.Segment.Equals("VIP", StringComparison.OrdinalIgnoreCase) ||
                     c.Segment.Equals("High-Value", StringComparison.OrdinalIgnoreCase));
-
-                _kpiRevenue = totalRevenue;
-                _kpiRetentionRate = biDashboard.CustomerRetentionRate;
-                _kpiVipCustomerCount = vipCount;
-                _kpiInactiveCustomerCount = biDashboard.InactiveCustomers;
-                _kpiTotalCustomerCount = biDashboard.AllCustomerDetails.Count;
-                _inactiveThresholdDays = inactiveThreshold;
 
                 _lblKpi1.Text = $"₱{totalRevenue:N2}";
                 _lblKpi2.Text = $"{biDashboard.CustomerRetentionRate:0.0}%";
@@ -737,7 +835,7 @@ namespace ManagerUI.UI.Manager
                     canvas?.Invalidate();
 
                 _lblStatus.ForeColor = AccentEmerald;
-                _lblStatus.Text = $"Updated {DateTime.Now:hh:mm:ss tt}";
+                _lblStatus.Text = $"Updated {DateTime.Now:hh:mm:ss tt}  |  {_dashboardFrom.Value:d} – {_dashboardTo.Value:d}";
             }
             catch (Exception ex)
             {
@@ -1091,181 +1189,6 @@ namespace ManagerUI.UI.Manager
             BindDrilldownTable(filtered);
         }
 
-
-        private void ShowKpiAnalysis(int index)
-        {
-            string title;
-            string definition;
-            string value;
-            string interpretation;
-            string observation;
-            var rows = new List<(string Label, string Value)>();
-
-            switch (index)
-            {
-                case 0:
-                    title = "Total Revenue Analysis";
-                    definition = "Sum of TotalAmount for purchase records that are not archived and whose PaymentStatus is not Voided, matching the existing dashboard KPI calculation.";
-                    value = $"₱{_kpiRevenue:N2}";
-                    interpretation = "This is the total sales value represented by the existing Total Revenue KPI. It is sourced from the dashboard's already-loaded purchase records; this popup does not recalculate revenue. The dashboard does not currently load a separate previous-period revenue comparison.";
-                    observation = _monthlySalesSeries.Count >= 2
-                        ? BuildSeriesTrendObservation(_monthlySalesSeries.Select(x => (x.Label, x.Value)).ToList(), "monthly revenue", true)
-                        : "There is not enough monthly chart history to describe a revenue trend.";
-                    rows.Add(("Included purchase records", _purchaseRows.Count.ToString("N0")));
-                    rows.Add(("Monthly chart points", _monthlySalesSeries.Count.ToString("N0")));
-                    break;
-
-                case 1:
-                    title = "Customer Retention Analysis";
-                    definition = "The customer retention rate returned by the existing manager BI dashboard endpoint.";
-                    value = $"{_kpiRetentionRate:N1}%";
-                    interpretation = "A retention rate indicates the share of customers retained under the BI service's existing definition. A higher rate generally signals that more customers continue engaging with the business. This dashboard load does not include a previous-period retention comparison.";
-                    observation = $"The dashboard currently has {_kpiTotalCustomerCount:N0} customer record(s) in its BI customer detail dataset. Use the rate together with the segment distribution to understand the customer base. Manager action: review the inactive and repeat-customer lists, identify where customers are dropping out, and test a consent-based retention action; compare the next reporting period to evaluate it.";
-                    rows.Add(("Customer records in BI dataset", _kpiTotalCustomerCount.ToString("N0")));
-                    rows.Add(("Retention rate", $"{_kpiRetentionRate:N1}%"));
-                    break;
-
-                case 2:
-                    title = "VIP / Loyal Customers Analysis";
-                    definition = "Count of customers classified as VIP or High-Value in the existing BI customer detail dataset.";
-                    value = _kpiVipCustomerCount.ToString("N0");
-                    interpretation = "This KPI indicates how many customers are currently classified by the BI service as VIP or High-Value. These customers represent the high-value segment of the customer base. A previous-period VIP count is not included in the dashboard data currently loaded.";
-                    observation = _kpiVipCustomerCount == 0
-                        ? "No customers are currently classified as VIP or High-Value in the loaded BI dataset."
-                        : $"There are {_kpiVipCustomerCount:N0} VIP/High-Value customer(s). Review their spending and purchase activity in the customer records when deciding on loyalty initiatives. Manager action: protect availability of their preferred products and consider relevant bundles or service perks; avoid blanket discounts that reduce margin.";
-                    rows.Add(("VIP / High-Value customers", _kpiVipCustomerCount.ToString("N0")));
-                    rows.Add(("Total BI customer records", _kpiTotalCustomerCount.ToString("N0")));
-                    break;
-
-                default:
-                    title = "Inactive Customers Analysis";
-                    definition = $"Number of customers identified as inactive by the existing BI service using the {_inactiveThresholdDays}-day inactivity threshold.";
-                    value = _kpiInactiveCustomerCount.ToString("N0");
-                    interpretation = "This KPI identifies customers who have not purchased within the configured inactivity window. A larger inactive group may indicate a need to review customer re-engagement activity. A previous-period inactive-customer count is not included in the dashboard data currently loaded.";
-                    observation = _kpiInactiveCustomerCount == 0
-                        ? $"No customers are currently classified as inactive using the {_inactiveThresholdDays}-day threshold."
-                        : $"{_kpiInactiveCustomerCount:N0} customer(s) are classified as inactive. The manager can review these records and consider an appropriate re-engagement campaign. Manager action: filter the inactive list by last purchase date and frequency, then send a comeback offer only to customers with recorded marketing consent. Track resulting purchases rather than email sends as the business outcome.";
-                    rows.Add(("Inactive customers", _kpiInactiveCustomerCount.ToString("N0")));
-                    rows.Add(("Inactivity threshold", $"{_inactiveThresholdDays} days"));
-                    rows.Add(("Total BI customer records", _kpiTotalCustomerCount.ToString("N0")));
-                    break;
-            }
-
-            DashboardAnalysisDialog.Show(this, title, definition, value, interpretation, observation, rows);
-        }
-
-        private void ShowGraphAnalysis(int index, Action? detailsAction = null)
-        {
-            string title;
-            string definition;
-            string xAxis;
-            string yAxis;
-            string observation;
-            List<(string Label, decimal Value)> data;
-            bool currency;
-
-            switch (index)
-            {
-                case 0:
-                    title = "Monthly Sales Revenue Trend Analysis";
-                    definition = "Monthly revenue trend using the same latest six-month-or-fewer sales series already rendered by the Monthly Sales Revenue Trend graph.";
-                    xAxis = "Month";
-                    yAxis = "Revenue (₱)";
-                    data = _monthlySalesSeries.Select(x => (x.Label, x.Value)).ToList();
-                    currency = true;
-                    observation = BuildSeriesTrendObservation(data, "monthly revenue", true);
-                    break;
-                case 1:
-                    title = "Top 5 Best-Selling Products Analysis";
-                    definition = "The top five entries from the existing product-sales dataset, using ProductDrilldowns when available and the existing MostPreferredProducts series as its fallback. The displayed values are the same values used by the dashboard graph.";
-                    xAxis = "Product";
-                    yAxis = "Units sold";
-                    data = _topProductsSeries.Select(x => (x.Label, x.Value)).ToList();
-                    currency = false;
-                    observation = BuildCategoryObservation(data, "product", "units sold");
-                    break;
-                case 2:
-                    title = "Customer Retention Segments Analysis";
-                    definition = "Customer counts by segment from the existing BI CustomerSegmentation dataset used to draw the dashboard pie chart.";
-                    xAxis = "Customer segment";
-                    yAxis = "Customers";
-                    data = _segmentSeries.Select(x => (x.Label, x.Value)).ToList();
-                    currency = false;
-                    observation = BuildCategoryObservation(data, "segment", "customers");
-                    break;
-                case 3:
-                    title = "Top 5 High-Spending Customers Analysis";
-                    definition = "The five customers with the highest TotalSpent values in the existing BI customer detail dataset.";
-                    xAxis = "Customer";
-                    yAxis = "Total spent (₱)";
-                    data = _topSpendersSeries;
-                    currency = true;
-                    observation = BuildCategoryObservation(data, "customer", "total spending", true);
-                    break;
-                case 4:
-                    title = "Payment Method Breakdown Analysis";
-                    definition = "Count of non-voided payment records grouped by payment method, using the same series rendered by the dashboard graph.";
-                    xAxis = "Payment method";
-                    yAxis = "Payment count";
-                    data = _paymentMethodSeries;
-                    currency = false;
-                    observation = BuildCategoryObservation(data, "payment method", "payments");
-                    break;
-                default:
-                    title = "Support Tickets by Type Analysis";
-                    definition = "Support ticket counts by type from the existing BI SupportAnalysis dataset used by the dashboard graph.";
-                    xAxis = "Ticket type";
-                    yAxis = "Ticket count";
-                    data = _supportTypeSeries;
-                    currency = false;
-                    observation = BuildCategoryObservation(data, "ticket type", "tickets");
-                    break;
-            }
-
-            var rows = data.Select(x => (x.Label, currency ? $"₱{x.Value:N2}" : x.Value.ToString("N0"))).ToList();
-            DashboardAnalysisDialog.Show(this, title, definition, $"{data.Count:N0} data point(s)",
-                $"Horizontal axis: {xAxis}. Vertical axis: {yAxis}.", observation, rows, detailsAction);
-        }
-
-        private static string BuildSeriesTrendObservation(List<(string Label, decimal Value)> data, string subject, bool currency)
-        {
-            if (data.Count == 0) return $"No {subject} data is currently available in the dashboard dataset.";
-            var peak = data.OrderByDescending(x => x.Value).First();
-            var low = data.OrderBy(x => x.Value).First();
-            if (data.Count == 1)
-                return $"Only one data point is available ({data[0].Label}: {(currency ? $"₱{data[0].Value:N2}" : data[0].Value.ToString("N2"))}), so a direction of change cannot yet be established. It is the current observed value for this chart period.";
-            var first = data[0];
-            var last = data[^1];
-            string direction = last.Value > first.Value ? "increased" : last.Value < first.Value ? "decreased" : "remained unchanged";
-            string amount = currency ? $"₱{Math.Abs(last.Value - first.Value):N2}" : Math.Abs(last.Value - first.Value).ToString("N2");
-            string recommendation = direction == "decreased"
-                ? "Manager action: review the underlying sales or purchase records for the latest period, compare product mix and customer activity, then test a targeted offer only for the segment supported by the records. Recheck the next period to measure whether the decline reverses."
-                : direction == "increased"
-                    ? "Manager action: identify which products and customer segments contributed to the increase, confirm stock and service capacity, and consider featuring the proven performers without assuming the trend will continue."
-                    : "Manager action: performance is stable across the endpoints. Review the category breakdown for opportunities and continue monitoring the next reporting period before changing the strategy.";
-            return $"From {first.Label} to {last.Label}, {subject} {direction} by {amount}. Highest point: {peak.Label} ({(currency ? $"₱{peak.Value:N2}" : peak.Value.ToString("N2"))}). Lowest point: {low.Label} ({(currency ? $"₱{low.Value:N2}" : low.Value.ToString("N2"))}). {recommendation}";
-        }
-
-        private static string BuildCategoryObservation(List<(string Label, decimal Value)> data, string category, string measure, bool currency = false)
-        {
-            if (data.Count == 0) return $"No {category} data is currently available in the dashboard dataset.";
-            var highest = data.OrderByDescending(x => x.Value).First();
-            var lowest = data.OrderBy(x => x.Value).First();
-            string Format(decimal value) => currency ? $"₱{value:N2}" : value.ToString("N0");
-            string action = category.Contains("product", StringComparison.OrdinalIgnoreCase)
-                ? "Manager action: check stock and margin for the leading product, then consider a featured placement or complementary bundle. Check margin before offering a discount."
-                : category.Contains("segment", StringComparison.OrdinalIgnoreCase)
-                    ? "Manager action: review customer records in the largest and smallest segments. Prioritize consent-based re-engagement for inactive customers and measure resulting purchases."
-                    : category.Contains("payment", StringComparison.OrdinalIgnoreCase)
-                        ? "Manager action: keep commonly used payment methods reliable and investigate unusual shifts before changing checkout options."
-                        : category.Contains("ticket", StringComparison.OrdinalIgnoreCase)
-                            ? "Manager action: inspect the detailed records behind the largest ticket category, assign an owner, and resolve recurring issues first."
-                            : "Manager action: inspect the underlying records and choose a targeted action based on observed behavior rather than assuming a cause.";
-            if (data.Count == 1)
-                return $"The only displayed {category} is {highest.Label}, with {Format(highest.Value)} {measure}. {action}";
-            return $"Highest {category}: {highest.Label} ({Format(highest.Value)} {measure}). Lowest displayed {category}: {lowest.Label} ({Format(lowest.Value)} {measure}). Use this comparison to identify the strongest and weakest categories in the displayed dataset. {action}";
-        }
-
         private void BindDrilldownTable(DataTable table)
         {
             _gridDrilldown.DataSource = null;
@@ -1298,9 +1221,9 @@ namespace ManagerUI.UI.Manager
             foreach (var hit in _monthlyHitTargets)
             {
                 if (hit.Bounds.Contains(loc))
-                    return $"Click to open the {hit.Label} revenue analysis";
+                    return $"Click to view purchases in {hit.Label}";
             }
-            return "Click to open monthly revenue analysis";
+            return "Click to view all completed purchases";
         }
 
         private void HandleTopProductsChartClick(Point loc)
@@ -1321,9 +1244,9 @@ namespace ManagerUI.UI.Manager
             foreach (var hit in _topProductHitTargets)
             {
                 if (hit.Bounds.Contains(loc))
-                    return $"Click to open analysis for {hit.ProductName}";
+                    return $"Click to inspect sales for {hit.ProductName}";
             }
-            return "Click to open best-selling products analysis";
+            return "Click to inspect all products";
         }
 
         private void HandleCustomerSegmentChartClick(Point loc)
@@ -1339,8 +1262,8 @@ namespace ManagerUI.UI.Manager
         {
             string? seg = HitTestSegment(loc);
             return !string.IsNullOrWhiteSpace(seg)
-                ? $"Click to open analysis for the {seg} segment"
-                : "Click to open customer segment analysis";
+                ? $"Click to inspect '{seg}' customers"
+                : "Click to inspect all customer segments";
         }
 
         private string? HitTestSegment(Point loc)
@@ -1393,9 +1316,9 @@ namespace ManagerUI.UI.Manager
             foreach (var hit in _topSpenderHitTargets)
             {
                 if (hit.Bounds.Contains(loc))
-                    return $"Click to open spending analysis for {hit.CustomerName}";
+                    return $"Click to inspect orders for {hit.CustomerName}";
             }
-            return "Click to open high-spending customer analysis";
+            return "Click to inspect top spending customers";
         }
 
         private void HandlePaymentMethodsChartClick(Point loc)
@@ -1416,9 +1339,9 @@ namespace ManagerUI.UI.Manager
             foreach (var hit in _paymentMethodHitTargets)
             {
                 if (hit.Bounds.Contains(loc))
-                    return $"Click to open analysis for {hit.Method} payments";
+                    return $"Click to inspect {hit.Method} payments";
             }
-            return "Click to open payment method analysis";
+            return "Click to inspect all payment records";
         }
 
         private void HandleSupportChartClick(Point loc)
@@ -1439,9 +1362,9 @@ namespace ManagerUI.UI.Manager
             foreach (var hit in _supportTypeHitTargets)
             {
                 if (hit.Bounds.Contains(loc))
-                    return $"Click to open analysis for {hit.TicketType} tickets";
+                    return $"Click to inspect '{hit.TicketType}' support tickets";
             }
-            return "Click to open support ticket analysis";
+            return "Click to inspect all support tickets";
         }
 
         // ============================================================
@@ -1588,7 +1511,7 @@ namespace ManagerUI.UI.Manager
             chartArea.MouseClick += (_, e) =>
             {
                 if (e.Button == MouseButtons.Left)
-                    ShowGraphAnalysis(index, () => onChartClick(e.Location));
+                    onChartClick(e.Location);
             };
             chartArea.MouseMove += (_, e) =>
             {

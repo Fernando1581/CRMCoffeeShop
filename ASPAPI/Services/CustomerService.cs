@@ -47,7 +47,7 @@ public class CustomerService(ITenantContextProvider tenantProvider) : ICustomerS
             MiddleName = request.MiddleName?.Trim() ?? string.Empty,
             LastName = request.LastName.Trim(),
             EmailAddress = email,
-            EmailConsent = request.EmailConsent,
+            EmailConsent = request.EmailConsent == true,
             LoyaltyPoints = 0,
             IsArchived = false,
             UpdatedAt = DateTime.UtcNow
@@ -88,14 +88,20 @@ public class CustomerService(ITenantContextProvider tenantProvider) : ICustomerS
 
         string beforeSnapshot = $"Name={customer.FullName}; Email={customer.EmailAddress}; EmailConsent={customer.EmailConsent}; Points={customer.LoyaltyPoints}";
 
-        bool hadMarketingConsent = customer.EmailConsent;
+        bool hadMarketingConsent = customer.EmailConsent == true;
+        bool hasMarketingConsent = request.EmailConsent == true;
+
         customer.FirstName = request.FirstName.Trim();
         customer.MiddleName = request.MiddleName?.Trim() ?? string.Empty;
         customer.LastName = request.LastName.Trim();
         customer.EmailAddress = email;
-        customer.EmailConsent = request.EmailConsent;
-        if (request.EmailConsent) customer.UnsubscribedAt = null;
-        else if (hadMarketingConsent) customer.UnsubscribedAt = DateTime.UtcNow;
+        customer.EmailConsent = hasMarketingConsent;
+
+        if (hasMarketingConsent)
+            customer.UnsubscribedAt = null;
+        else if (hadMarketingConsent)
+            customer.UnsubscribedAt = DateTime.UtcNow;
+
         customer.UpdatedAt = DateTime.UtcNow;
         customer.IsSynced = false;
 

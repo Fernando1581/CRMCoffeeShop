@@ -28,26 +28,20 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<EmailRecipientPreviewDto>(EmailJsonOptions) ?? new();
     }
 
+    public async Task<EmailRecipientPreviewDto> PreviewManagerEmailRecipientsAsync(EmailRecipientPreviewRequest request)
+    {
+        using var response = await _http.PostAsJsonAsync("manager/email-campaigns/recipients/preview", request);
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException(await ReadEmailErrorAsync(response));
+        return await response.Content.ReadFromJsonAsync<EmailRecipientPreviewDto>(EmailJsonOptions) ?? new();
+    }
+
     public async Task<EmailCampaignDto> CreateManagerEmailCampaignAsync(EmailCampaignRequest request)
     {
         using var response = await _http.PostAsJsonAsync("manager/email-campaigns", request);
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException(await ReadEmailErrorAsync(response));
         return await response.Content.ReadFromJsonAsync<EmailCampaignDto>(EmailJsonOptions) ?? new();
-    }
-
-    public async Task<EmailCampaignDto> UpdateManagerEmailCampaignAsync(int campaignId, EmailCampaignRequest request)
-    {
-        using var response = await _http.PutAsJsonAsync($"manager/email-campaigns/{campaignId}", request);
-        if (!response.IsSuccessStatusCode) throw new InvalidOperationException(await ReadEmailErrorAsync(response));
-        return await response.Content.ReadFromJsonAsync<EmailCampaignDto>(EmailJsonOptions) ?? new();
-    }
-
-    public async Task<List<SegmentPromotionDto>> GetManagerPromotionsForEmailAsync()
-    {
-        using var response = await _http.GetAsync("manager/retention/promotions");
-        if (!response.IsSuccessStatusCode) throw new HttpRequestException(await ReadEmailErrorAsync(response));
-        return await response.Content.ReadFromJsonAsync<List<SegmentPromotionDto>>(EmailJsonOptions) ?? new();
     }
 
     public async Task SendManagerEmailCampaignAsync(int campaignId)

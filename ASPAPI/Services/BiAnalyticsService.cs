@@ -14,6 +14,7 @@ namespace CRMCoffeeShop.api.Services
         Task<ComprehensiveBiDashboardDto> GetComprehensiveDashboardAsync(DateTime? fromDate = null, DateTime? toDate = null, int? inactivityDaysOverride = null);
         Task<bool> UpdateActionStatusAsync(string actionKey, string status);
         Task<int> GetInactivityThresholdAsync();
+        Task<BiKpiAnalysisDto> AnalyzeKpiAsync(string metric, DateTime? fromDate = null, DateTime? toDate = null);
     }
 
     public class BiAnalyticsService : IBiAnalyticsService
@@ -21,7 +22,7 @@ namespace CRMCoffeeShop.api.Services
         private readonly ITenantContextProvider _tenantProvider;
         private readonly MasterCrmDBContext _masterDb;
         private static readonly HashSet<string> ValidActionStatuses =
-            new(StringComparer.Ordinal) { "Pending", "In Progress", "Completed" };
+            new(StringComparer.Ordinal) { "Pending", "In Progress", "Completed", "Rejected" };
 
         public BiAnalyticsService(ITenantContextProvider tenantProvider, MasterCrmDBContext masterDb)
         {
@@ -36,13 +37,149 @@ namespace CRMCoffeeShop.api.Services
             return int.TryParse(setting?.SettingValue, out int days) && days > 0 ? days : 30;
         }
 
+        public async Task<BiKpiAnalysisDto> AnalyzeKpiAsync(string metric, DateTime? fromDate = null, DateTime? toDate = null)
+        {
+            var end = (toDate ?? DateTime.UtcNow.Date).Date;
+            var start = (fromDate ?? end.AddMonths(-6)).Date;
+            if (end < start) throw new ArgumentException("The end date cannot be earlier than the start date.");
+            var durationDays = (end - start).Days + 1;
+            var previousEnd = start.AddDays(-1);
+            var previousStart = previousEnd.AddDays(-durationDays + 1);
+            var current = await GetComprehensiveDashboardAsync(start, end);
+            var previous = await GetComprehensiveDashboardAsync(previousStart, previousEnd);
+
+            static decimal Value(ComprehensiveBiDashboardDto d, string key) => key.Trim().ToLowerInvariant() switch
+            {
+                "totalcustomers" => d.TotalCustomers,
+                "newcustomers" => d.NewCustomers,
+                "repeatcustomers" => d.RepeatCustomers,
+                "customerretentionrate" or "retentionrate" => d.CustomerRetentionRate,
+                "inactivecustomers" => d.InactiveCustomers,
+                "averagepurchasefrequency" => d.AveragePurchaseFrequency,
+                "productrevenue" => d.ProductDrilldowns.Sum(x => x.TotalRevenue),
+                "supporttickets" => d.SupportAnalysis.Sum(x => x.Value),
+                _ => throw new ArgumentException("Unsupported KPI. Supported metrics: TotalCustomers, NewCustomers, RepeatCustomers, CustomerRetentionRate, InactiveCustomers, AveragePurchaseFrequency, ProductRevenue, SupportTickets.")
+            };
+
+            var currentValue = Value(current, metric);
+            var previousValue = Value(previous, metric);
+            var delta = currentValue - previousValue;
+            decimal? percent = previousValue == 0 ? null : Math.Round(delta / Math.Abs(previousValue) * 100m, 2);
+            var normalized = metric.Trim().ToLowerInvariant();
+            var name = normalized switch
+            {
+                "totalcustomers" => "Total Customers",
+                "newcustomers" => "New Customers",
+                "repeatcustomers" => "Repeat Customers",
+                "customerretentionrate" or "retentionrate" => "Customer Retention Rate",
+                "inactivecustomers" => "Inactive Customers",
+                "averagepurchasefrequency" => "Average Purchase Frequency",
+                "productrevenue" => "Product Revenue",
+                "supporttickets" => "Support Tickets",
+                _ => metric
+            };
+            bool lowerIsBetter = normalized is "inactivecustomers" or "supporttickets";
+            bool higherIsBetter = !lowerIsBetter;
+            var direction = delta == 0 ? "neutral" : ((delta > 0) == higherIsBetter ? "positive" : "negative");
+            string interpretation = delta == 0
+                ? $"{name} remained unchanged compared with the previous period."
+                : $"{name} {(delta > 0 ? "increased" : "decreased")} by {Math.Abs(delta):N2} compared with the previous period.";
+            string observation;
+            string action;
+            string module;
+            switch (normalized)
+            {
+                case "inactivecustomers":
+                    observation = currentValue > previousValue
+                        ? "The inactive customer cohort is growing, which can indicate declining engagement."
+                        : "The inactive customer cohort is stable or shrinking.";
+                    action = currentValue > previousValue
+                        ? "Open Retention, review the inactive customer list, and prepare a targeted reactivation promotion for eligible customers."
+                        : "Continue monitoring inactive customers and maintain follow-up for customers approaching the inactivity threshold.";
+                    module = "Retention";
+                    break;
+                case "repeatcustomers":
+                    observation = currentValue < previousValue
+                        ? "Fewer customers are making repeat purchases in the selected period."
+                        : "Repeat purchasing is holding or improving.";
+                    action = currentValue < previousValue
+                        ? "Review customers with one recent purchase and create a repeat-purchase campaign with a clearly defined audience."
+                        : "Maintain the retention activities that encourage repeat purchases and compare results next period.";
+                    module = "Retention";
+                    break;
+                case "customerretentionrate":
+                case "retentionrate":
+                    observation = currentValue < previousValue
+                        ? "Retention has declined compared with the same-length prior period."
+                        : "Retention has held steady or improved.";
+                    action = currentValue < previousValue
+                        ? "Inspect at-risk and inactive customer records, then create a targeted retention offer rather than a broad discount."
+                        : "Maintain existing engagement strategies and monitor repeat purchase behavior.";
+                    module = "Retention";
+                    break;
+                case "newcustomers":
+                    observation = currentValue < previousValue
+                        ? "New customer acquisition is lower than in the previous period."
+                        : "New customer acquisition is stable or improving.";
+                    action = "Review customer acquisition channels and consider a first-purchase campaign for eligible new customers.";
+                    module = "Promotion";
+                    break;
+                case "productrevenue":
+                    observation = currentValue < previousValue
+                        ? "Revenue from the leading products is lower than in the previous period."
+                        : "Revenue from the leading products is stable or improving.";
+                    action = "Review the highest-performing products and create a targeted promotion for relevant customer segments.";
+                    module = "Promotion";
+                    break;
+                case "supporttickets":
+                    observation = currentValue > previousValue
+                        ? "Support ticket volume has increased and may indicate a service issue."
+                        : "Support ticket volume is stable or decreasing.";
+                    action = "Review recent support records, identify repeated complaint types, and address the underlying service issue.";
+                    module = "Customer Support";
+                    break;
+                case "averagepurchasefrequency":
+                    observation = currentValue < previousValue
+                        ? "Average purchase frequency has declined."
+                        : "Average purchase frequency is stable or improving.";
+                    action = "Review customer purchase intervals and target customers whose repeat-purchase activity has slowed.";
+                    module = "Retention";
+                    break;
+                default:
+                    observation = "The overall customer base changed compared with the previous period.";
+                    action = "Review customer segments and transaction trends before changing marketing activity.";
+                    module = "Customers";
+                    break;
+            }
+
+            return new BiKpiAnalysisDto
+            {
+                MetricKey = metric,
+                MetricName = name,
+                CurrentValue = currentValue,
+                PreviousValue = previousValue,
+                ChangeValue = delta,
+                ChangePercent = percent,
+                Unit = normalized is "customerretentionrate" or "retentionrate" ? "percent" : "number",
+                Direction = direction,
+                Interpretation = interpretation,
+                BusinessObservation = observation,
+                RecommendedAction = action,
+                RelatedModule = module,
+                FromDate = start,
+                ToDate = end,
+                PreviousFromDate = previousStart,
+                PreviousToDate = previousEnd
+            };
+        }
+
         public async Task<bool> UpdateActionStatusAsync(string actionKey, string status)
         {
             if (_tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
                 throw new UnauthorizedAccessException("Only Managers or Admins can update BI action statuses.");
 
             if (!ValidActionStatuses.Contains(status))
-                throw new ArgumentException("Status must be Pending, In Progress, or Completed.");
+                throw new ArgumentException("Status must be Pending, In Progress, Completed, or Rejected.");
 
             using var db = _tenantProvider.CreateActiveDbContext();
             var existing = await db.BiActionRecords.FirstOrDefaultAsync(x => x.ActionKey == actionKey);
@@ -88,8 +225,13 @@ namespace CRMCoffeeShop.api.Services
         {
             using var db = _tenantProvider.CreateActiveDbContext();
             var now = DateTime.UtcNow;
-            var end = (toDate ?? now).Date.AddDays(1).AddTicks(-1);
             var start = (fromDate ?? now.AddMonths(-6)).Date;
+            var endDate = (toDate ?? now).Date;
+            if (endDate < start)
+                throw new ArgumentException("The BI end date cannot be earlier than the start date.");
+            if ((endDate - start).TotalDays > 3660)
+                throw new ArgumentException("The BI reporting range cannot exceed 10 years.");
+            var end = endDate.AddDays(1).AddTicks(-1);
             int inactiveThreshold = inactivityDaysOverride is > 0
                 ? inactivityDaysOverride.Value
                 : await GetInactivityThresholdAsync();
@@ -238,8 +380,8 @@ namespace CRMCoffeeShop.api.Services
                 };
             }).ToList();
 
-            string[] mainSegments = { "New", "Regular", "High-Value", "Inactive" };
-            int segmentedTotal = Math.Max(1, profiles.Count(p => mainSegments.Contains(p.Segment)));
+            string[] mainSegments = { "New", "Regular", "High-Value", "Inactive", "Never Purchased" };
+            int segmentedTotal = Math.Max(1, profiles.Count);
             var segmentationPoints = mainSegments.Select(seg =>
             {
                 int count = profiles.Count(p => p.Segment == seg);
@@ -358,7 +500,9 @@ namespace CRMCoffeeShop.api.Services
                     Title = "Action 1: Re-engage Inactive Customers",
                     BiFinding = $"{inactiveCustomerList.Count} customer(s) have not made a purchase within the {inactiveThreshold}-day inactivity period.",
                     RecommendedAction = "Create a targeted comeback promotion for inactive customers.",
-                    Reason = "Encouraging lapsed customers to return directly improves customer retention rate.",
+                    Reason = "A growing inactive cohort represents customers at risk of churn; reactivation is a measurable retention opportunity.",
+                    SupportingEvidence = $"{inactiveCustomerList.Count} inactive customer record(s); inactivity threshold: {inactiveThreshold} days. See InactiveCustomerDetails for customer IDs and last-purchase dates.",
+                    ExpectedOutcome = "Increase reactivated customers and repeat purchases; evaluate against the same-length prior period.",
                     Status = actionRecords.TryGetValue("REENGAGE_INACTIVE", out var s1) ? s1 : "Pending",
                     DrilldownType = "InactiveCustomers"
                 },
@@ -368,7 +512,9 @@ namespace CRMCoffeeShop.api.Services
                     Title = "Action 2: Reward Loyal Customers",
                     BiFinding = $"{repeatCustomerList.Count} repeat customer(s) consistently made multiple purchases in this period.",
                     RecommendedAction = "Offer bonus loyalty rewards or exclusive High-Value/Regular member perks.",
-                    Reason = "Rewarding regular buyers strengthens brand loyalty and increases purchase frequency.",
+                    Reason = "Customers with repeat purchase history have demonstrated engagement and may respond to recognition.",
+                    SupportingEvidence = $"{repeatCustomerList.Count} customer(s) made at least two purchases in the selected reporting window. See RepeatCustomerDetails.",
+                    ExpectedOutcome = "Improve repeat-purchase frequency and loyalty engagement without issuing unapproved rewards.",
                     Status = actionRecords.TryGetValue("REWARD_LOYAL", out var s2) ? s2 : "Pending",
                     DrilldownType = "RepeatCustomers"
                 },
@@ -378,7 +524,9 @@ namespace CRMCoffeeShop.api.Services
                     Title = "Action 3: Improve Customer Service",
                     BiFinding = $"{complaintCount} customer complaint(s) recorded ({supports.Count(s => s.Status != "Resolved")} unresolved support ticket(s)).",
                     RecommendedAction = "Review complaint details and resolve pending service bottlenecks.",
-                    Reason = "Addressing recurring service concerns prevents customer churn and boosts satisfaction.",
+                    Reason = "Unresolved complaints can signal service friction that may contribute to customer attrition.",
+                    SupportingEvidence = $"{complaintCount} complaint(s) and {supports.Count(s => s.Status != "Resolved")} unresolved support record(s) in the selected period. See SupportRecords.",
+                    ExpectedOutcome = "Reduce unresolved support volume and improve service recovery.",
                     Status = actionRecords.TryGetValue("IMPROVE_SERVICE", out var s3) ? s3 : "Pending",
                     DrilldownType = "Complaints"
                 },
@@ -388,7 +536,9 @@ namespace CRMCoffeeShop.api.Services
                     Title = "Action 4: Promote Preferred Products",
                     BiFinding = $"'{topProdName}' leads demand with {topProdQty} unit(s) sold among top preferred products.",
                     RecommendedAction = $"Launch a bundle or featured promotion highlighting {topProdName}.",
-                    Reason = "Promotions built around proven customer favorites increase basket size and repeat visits.",
+                    Reason = "The leading product has the highest recorded unit demand in the selected period.",
+                    SupportingEvidence = $"{topProdName}: {topProdQty} unit(s), {productGroups.FirstOrDefault()?.TotalRevenue ?? 0m:C2} recorded item revenue. See ProductDrilldowns.",
+                    ExpectedOutcome = "Test whether a product-focused offer improves product revenue or basket size versus a comparable baseline.",
                     Status = actionRecords.TryGetValue("PROMOTE_PREFERRED", out var s4) ? s4 : "Pending",
                     DrilldownType = "TopProducts"
                 }

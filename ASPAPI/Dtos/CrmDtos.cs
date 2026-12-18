@@ -10,6 +10,13 @@ public class ArchiveRequest
     public string Reason { get; set; } = string.Empty;
 }
 
+
+public class ArchivePromotionRequest
+{
+    [MaxLength(500)]
+    public string? Reason { get; set; }
+}
+
 public class RestoreRequest
 {
     public string Reason { get; set; } = "Restored by authorized user";
@@ -22,7 +29,7 @@ public class CustomerRequest
     [MaxLength(100)] public string? MiddleName { get; set; }
     [Required, MaxLength(100)] public string LastName { get; set; } = string.Empty;
     [Required, EmailAddress, MaxLength(256)] public string EmailAddress { get; set; } = string.Empty;
-    public bool EmailConsent { get; set; } = false;
+    public bool? EmailConsent { get; set; }
 }
 
 // ---------- Products ----------
@@ -63,13 +70,12 @@ public class PurchaseLineDto
 public class PurchaseDto
 {
     public int PurchaseId { get; set; }
-    public int? PromotionId { get; set; }
-    public decimal DiscountAmount { get; set; }
-    public decimal SubtotalBeforeDiscount { get; set; }
     public int CustomerId { get; set; }
     public string CustomerName { get; set; } = string.Empty;
     public string ItemsSummary { get; set; } = string.Empty;
     public decimal TotalAmount { get; set; }
+    public int? PromotionId { get; set; }
+    public decimal PromotionDiscount { get; set; }
     public string PaymentMethod { get; set; } = "Cash";
     public string TransactionId { get; set; } = string.Empty;
     public string PaymentStatus { get; set; } = "Completed";

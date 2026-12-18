@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Mail;
 using System.Threading.Tasks;
+using System.Text.Json;
 using CRMCoffeeShop.api.Dtos;
 using CRMCoffeeShop.domain.entities;
 using CRMCoffeeShop.infrastructure.data;
@@ -18,10 +19,9 @@ public interface IEmailCampaignService
     Task<List<EmailCampaignDto>> GetCampaignsAsync();
 
     Task<EmailRecipientPreviewDto> PreviewRecipientsAsync(string segment);
+    Task<EmailRecipientPreviewDto> PreviewRecipientsAsync(EmailRecipientPreviewRequest request);
 
     Task<EmailCampaignDto> CreateCampaignAsync(EmailCampaignRequest request);
-
-    Task<EmailCampaignDto> UpdateDraftCampaignAsync(int campaignId, EmailCampaignRequest request);
 
     Task<bool> SendCampaignAsync(int campaignId);
 
@@ -67,16 +67,27 @@ public class EmailCampaignService : IEmailCampaignService
                 "Only Managers or Admins can preview email recipients.");
         }
 
-        var normalizedSegment = string.IsNullOrWhiteSpace(segment)
+        return await PreviewRecipientsAsync(new EmailRecipientPreviewRequest { TargetSegment = segment });
+    }
+
+    public async Task<EmailRecipientPreviewDto> PreviewRecipientsAsync(EmailRecipientPreviewRequest request)
+    {
+        if (_tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
+            throw new UnauthorizedAccessException("Only Managers or Admins can preview email recipients.");
+
+        var normalizedSegment = string.IsNullOrWhiteSpace(request.TargetSegment)
             ? "All"
-            : segment.Trim();
+            : request.TargetSegment.Trim();
 
         var allowedSegments = new[]
         {
             "All",
             "New",
+            "Active",
+            "Frequent",
             "Regular",
             "High-Value",
+            "At-Risk",
             "Inactive",
             "Never Purchased"
         };
@@ -90,13 +101,12 @@ public class EmailCampaignService : IEmailCampaignService
 
         using var db = _tenantProvider.CreateActiveDbContext();
 
-        var recipients = await ResolveRecipientsAsync(
-            db,
-            normalizedSegment);
+        var recipients = await ResolveRecipientsForCampaignAsync(db, request.RecipientMode, normalizedSegment, request.SelectedCustomerIds, request.PromotionId);
 
         return new EmailRecipientPreviewDto
         {
             TargetSegment = normalizedSegment,
+            RecipientMode = request.RecipientMode,
             EligibleCount = recipients.Count,
 
             Recipients = recipients
@@ -105,7 +115,10 @@ public class EmailCampaignService : IEmailCampaignService
                 {
                     CustomerId = r.CustomerId,
                     CustomerName = r.Name,
-                    EmailAddress = r.Email
+                    EmailAddress = r.Email,
+                    Segment = (request.RecipientMode ?? "Segment").Equals("Segment", StringComparison.OrdinalIgnoreCase)
+                        ? normalizedSegment
+                        : request.RecipientMode ?? "Segment"
                 })
                 .ToList()
         };
@@ -139,8 +152,11 @@ public class EmailCampaignService : IEmailCampaignService
         {
             "All",
             "New",
+            "Active",
+            "Frequent",
             "Regular",
             "High-Value",
+            "At-Risk",
             "Inactive",
             "Never Purchased"
         };
@@ -154,12 +170,22 @@ public class EmailCampaignService : IEmailCampaignService
                 "Unsupported email campaign target segment.");
         }
 
+        var recipientMode = (request.RecipientMode ?? "Segment").Trim();
+        if (!new[] { "All", "Segment", "Individual", "Promotion" }.Contains(recipientMode, StringComparer.OrdinalIgnoreCase))
+            throw new ArgumentException("Recipient mode must be All, Segment, Individual, or Promotion.");
+        if (recipientMode.Equals("Individual", StringComparison.OrdinalIgnoreCase) &&
+            (request.SelectedCustomerIds == null || request.SelectedCustomerIds.Count == 0))
+            throw new ArgumentException("Select at least one customer for an individual campaign.");
+        if (recipientMode.Equals("Promotion", StringComparison.OrdinalIgnoreCase) && !request.PromotionId.HasValue)
+            throw new ArgumentException("Select a promotion to target its assigned customers.");
+
         if (request.PromotionId.HasValue)
         {
             using var checkDb = _tenantProvider.CreateActiveDbContext();
 
             var promotionExists = await checkDb.Promotions
-                .AnyAsync(p => p.PromotionId == request.PromotionId.Value && !p.IsArchived);
+                .AnyAsync(p =>
+                    p.PromotionId == request.PromotionId.Value);
 
             if (!promotionExists)
             {
@@ -178,6 +204,8 @@ public class EmailCampaignService : IEmailCampaignService
             BodyHtml = request.BodyHtml,
             PromotionId = request.PromotionId,
             TargetSegment = request.TargetSegment.Trim(),
+            RecipientMode = recipientMode,
+            SelectedCustomerIdsJson = JsonSerializer.Serialize((request.SelectedCustomerIds ?? new List<int>()).Distinct().ToList()),
             ScheduledAt = request.ScheduledAt,
 
             Status = request.ScheduledAt.HasValue &&
@@ -189,107 +217,17 @@ public class EmailCampaignService : IEmailCampaignService
             CreatedAt = DateTime.UtcNow
         };
 
+        var preview = await ResolveRecipientsForCampaignAsync(
+            db, campaign.RecipientMode, campaign.TargetSegment,
+            request.SelectedCustomerIds ?? new List<int>(), campaign.PromotionId);
+        if (preview.Count == 0)
+            throw new InvalidOperationException("The selected audience has no eligible customers with a valid, consented email address.");
+
+        campaign.TargetedCount = preview.Count;
         db.EmailCampaigns.Add(campaign);
-        await db.SaveChangesAsync();
-        db.AuditLogs.Add(new AuditLog
-        {
-            TenantCode = _tenantProvider.CurrentTenant,
-            EntityType = "EmailCampaign",
-            EntityId = campaign.EmailCampaignId,
-            EntityName = campaign.CampaignName,
-            Action = "Created",
-            Reason = "Created an email campaign.",
-            UpdatedValues = System.Text.Json.JsonSerializer.Serialize(new
-            {
-                campaign.CampaignName,
-                campaign.Subject,
-                campaign.TemplateKey,
-                campaign.TargetSegment,
-                campaign.PromotionId,
-                campaign.ScheduledAt,
-                campaign.Status
-            }),
-            PerformedBy = _tenantProvider.CurrentActor,
-            ActorRole = _tenantProvider.CurrentRole,
-            PerformedAt = DateTime.UtcNow,
-            SyncId = Guid.NewGuid()
-        });
+
         await db.SaveChangesAsync();
 
-        return ToDto(campaign);
-    }
-
-    public async Task<EmailCampaignDto> UpdateDraftCampaignAsync(int campaignId, EmailCampaignRequest request)
-    {
-        if (_tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
-            throw new UnauthorizedAccessException("Only Managers or Admins can edit email campaigns.");
-
-        if (string.IsNullOrWhiteSpace(request.CampaignName) ||
-            string.IsNullOrWhiteSpace(request.Subject) ||
-            string.IsNullOrWhiteSpace(request.BodyHtml))
-            throw new ArgumentException("Campaign name, subject, and email body are required.");
-
-        var allowedSegments = new[] { "All", "New", "Regular", "High-Value", "Inactive", "Never Purchased" };
-        if (!allowedSegments.Contains(request.TargetSegment?.Trim() ?? "", StringComparer.OrdinalIgnoreCase))
-            throw new ArgumentException("Unsupported email campaign target segment.");
-        if (request.ScheduledAt.HasValue && request.ScheduledAt.Value <= DateTime.UtcNow)
-            throw new ArgumentException("Scheduled send time must be in the future.");
-
-        using var db = _tenantProvider.CreateActiveDbContext();
-        var campaign = await db.EmailCampaigns.FirstOrDefaultAsync(c => c.EmailCampaignId == campaignId);
-        if (campaign is null) throw new InvalidOperationException("Campaign not found.");
-        if (campaign.Status is not ("Draft" or "Scheduled"))
-            throw new InvalidOperationException("Only draft or scheduled campaigns can be edited.");
-
-        if (request.PromotionId.HasValue && !await db.Promotions.AnyAsync(p =>
-                p.PromotionId == request.PromotionId.Value && !p.IsArchived))
-            throw new InvalidOperationException("Selected promotion does not exist or is archived.");
-
-        var previous = System.Text.Json.JsonSerializer.Serialize(new
-        {
-            campaign.CampaignName,
-            campaign.Subject,
-            campaign.TemplateKey,
-            campaign.TargetSegment,
-            campaign.PromotionId,
-            campaign.ScheduledAt,
-            campaign.Status
-        });
-
-        campaign.CampaignName = request.CampaignName.Trim();
-        campaign.Subject = request.Subject.Trim();
-        campaign.TemplateKey = request.TemplateKey?.Trim() ?? "Custom";
-        campaign.BodyHtml = request.BodyHtml;
-        campaign.TargetSegment = request.TargetSegment.Trim();
-        campaign.PromotionId = request.PromotionId;
-        campaign.ScheduledAt = request.ScheduledAt;
-        campaign.Status = request.ScheduledAt.HasValue ? "Scheduled" : "Draft";
-
-        db.AuditLogs.Add(new AuditLog
-        {
-            TenantCode = _tenantProvider.CurrentTenant,
-            EntityType = "EmailCampaign",
-            EntityId = campaign.EmailCampaignId,
-            EntityName = campaign.CampaignName,
-            Action = "Updated",
-            Reason = "Updated an unsent email campaign.",
-            PreviousValues = previous,
-            UpdatedValues = System.Text.Json.JsonSerializer.Serialize(new
-            {
-                campaign.CampaignName,
-                campaign.Subject,
-                campaign.TemplateKey,
-                campaign.TargetSegment,
-                campaign.PromotionId,
-                campaign.ScheduledAt,
-                campaign.Status
-            }),
-            PerformedBy = _tenantProvider.CurrentActor,
-            ActorRole = _tenantProvider.CurrentRole,
-            PerformedAt = DateTime.UtcNow,
-            SyncId = Guid.NewGuid()
-        });
-        await db.SaveChangesAsync();
         return ToDto(campaign);
     }
 
@@ -325,38 +263,20 @@ public class EmailCampaignService : IEmailCampaignService
                 "This campaign is scheduled for a future time and cannot be sent early.");
         }
 
-        // Atomically claim this campaign so concurrent scheduler instances cannot send it twice.
-        var claimed = await db.EmailCampaigns
-            .Where(c => c.EmailCampaignId == campaignId &&
-                        (c.Status == "Draft" || c.Status == "Scheduled"))
-            .ExecuteUpdateAsync(setters => setters.SetProperty(c => c.Status, "Sending"));
-        if (claimed != 1)
-            throw new InvalidOperationException("Campaign is already being processed or is no longer sendable.");
-        campaign.Status = "Sending";
-
         // Resolve recipients using customer segmentation and consent.
-        var recipients = await ResolveRecipientsAsync(db, campaign.TargetSegment);
+        var selectedIds = DeserializeCustomerIds(campaign.SelectedCustomerIdsJson);
+        var recipients = await ResolveRecipientsForCampaignAsync(
+            db, campaign.RecipientMode, campaign.TargetSegment, selectedIds, campaign.PromotionId);
 
         campaign.TargetedCount = recipients.Count;
 
         if (recipients.Count == 0)
         {
-            campaign.Status = "Sent";
+            campaign.Status = "Failed";
             campaign.SentAt = DateTime.UtcNow;
-            db.AuditLogs.Add(new AuditLog
-            {
-                TenantCode = _tenantProvider.CurrentTenant,
-                EntityType = "EmailCampaign",
-                EntityId = campaign.EmailCampaignId,
-                EntityName = campaign.CampaignName,
-                Action = "Sent",
-                Reason = "Campaign processed; no eligible recipients matched the selected segment.",
-                PerformedBy = _tenantProvider.CurrentActor,
-                ActorRole = _tenantProvider.CurrentRole,
-                PerformedAt = DateTime.UtcNow,
-                SyncId = Guid.NewGuid()
-            });
+
             await db.SaveChangesAsync();
+
             return true;
         }
 
@@ -367,18 +287,16 @@ public class EmailCampaignService : IEmailCampaignService
         var smtpPass = _config["Email:SmtpPassword"];
         var fromAddress = _config["Email:FromAddress"];
         var fromName = _config["Email:FromName"] ?? "CRM";
-        var publicBaseUrl = _config["Email:PublicBaseUrl"]?.TrimEnd('/');
 
         if (string.IsNullOrWhiteSpace(smtpHost) ||
             !int.TryParse(smtpPortRaw, out int smtpPort) ||
-            string.IsNullOrWhiteSpace(fromAddress) ||
-            string.IsNullOrWhiteSpace(publicBaseUrl))
+            string.IsNullOrWhiteSpace(fromAddress))
         {
-            campaign.Status = campaign.ScheduledAt.HasValue ? "Scheduled" : "Draft";
-            await db.SaveChangesAsync();
             throw new InvalidOperationException(
-                "Email provider is not configured. Set Email:SmtpHost, Email:SmtpPort, Email:FromAddress, Email:PublicBaseUrl, and SMTP credentials when required.");
+                "Email provider is not configured. Set Email:SmtpHost, Email:SmtpPort, Email:FromAddress, Email:SmtpUser, and Email:SmtpPassword.");
         }
+
+        campaign.Status = "Sending";
 
         await db.SaveChangesAsync();
 
@@ -407,7 +325,7 @@ public class EmailCampaignService : IEmailCampaignService
                             fromName),
 
                         Subject = campaign.Subject,
-                        Body = campaign.BodyHtml + BuildUnsubscribeFooter(recipient.CustomerId, recipient.Email, publicBaseUrl!),
+                        Body = campaign.BodyHtml,
                         IsBodyHtml = true
                     };
 
@@ -432,7 +350,8 @@ public class EmailCampaignService : IEmailCampaignService
         // SMTP acceptance does not prove mailbox delivery.
         campaign.DeliveredCount = 0;
 
-        campaign.BouncedCount = failed;
+        campaign.BouncedCount = 0;
+        campaign.FailedCount = failed;
 
         campaign.Status = sent > 0 ? "Sent" : "Failed";
 
@@ -465,88 +384,110 @@ public class EmailCampaignService : IEmailCampaignService
     public async Task<bool> CancelCampaignAsync(int campaignId)
     {
         if (_tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
-            throw new UnauthorizedAccessException("Only Managers or Admins can cancel email campaigns.");
+        {
+            throw new UnauthorizedAccessException(
+                "Only Managers or Admins can cancel email campaigns.");
+        }
 
         using var db = _tenantProvider.CreateActiveDbContext();
-        var campaign = await db.EmailCampaigns.AsNoTracking()
-            .FirstOrDefaultAsync(c => c.EmailCampaignId == campaignId);
-        if (campaign is null) return false;
 
-        var affected = await db.EmailCampaigns
-            .Where(c => c.EmailCampaignId == campaignId && (c.Status == "Draft" || c.Status == "Scheduled"))
-            .ExecuteUpdateAsync(setters => setters.SetProperty(c => c.Status, "Cancelled"));
-        if (affected != 1)
-            throw new InvalidOperationException("Only draft or scheduled campaigns can be cancelled; sending campaigns cannot be stopped.");
+        var campaign = await db.EmailCampaigns
+            .FirstOrDefaultAsync(c =>
+                c.EmailCampaignId == campaignId);
 
-        db.AuditLogs.Add(new AuditLog
+        if (campaign == null)
         {
-            TenantCode = _tenantProvider.CurrentTenant,
-            EntityType = "EmailCampaign",
-            EntityId = campaign.EmailCampaignId,
-            EntityName = campaign.CampaignName,
-            Action = "Cancelled",
-            Reason = "Cancelled an unsent email campaign.",
-            PreviousValues = System.Text.Json.JsonSerializer.Serialize(new { campaign.Status, campaign.ScheduledAt }),
-            UpdatedValues = System.Text.Json.JsonSerializer.Serialize(new { Status = "Cancelled" }),
-            PerformedBy = _tenantProvider.CurrentActor,
-            ActorRole = _tenantProvider.CurrentRole,
-            PerformedAt = DateTime.UtcNow,
-            SyncId = Guid.NewGuid()
-        });
+            return false;
+        }
+
+        if (campaign.Status == "Sent")
+        {
+            throw new InvalidOperationException(
+                "Cannot cancel a campaign already sent.");
+        }
+
+        campaign.Status = "Cancelled";
+
         await db.SaveChangesAsync();
+
         return true;
     }
 
     public async Task<bool> DeleteCampaignAsync(int campaignId)
     {
         if (_tenantProvider.CurrentRole is not ("Manager" or "Admin" or "Super Admin"))
-            throw new UnauthorizedAccessException("Only Managers or Admins can delete email campaigns.");
+        {
+            throw new UnauthorizedAccessException(
+                "Only Managers or Admins can delete email campaigns.");
+        }
 
         using var db = _tenantProvider.CreateActiveDbContext();
-        var campaign = await db.EmailCampaigns.AsNoTracking()
-            .FirstOrDefaultAsync(c => c.EmailCampaignId == campaignId);
-        if (campaign is null) return false;
-        if (campaign.Status != "Draft")
-            throw new InvalidOperationException("Only draft campaigns can be deleted. Cancel scheduled campaigns instead.");
 
-        await using var transaction = await db.Database.BeginTransactionAsync();
-        db.AuditLogs.Add(new AuditLog
+        var campaign = await db.EmailCampaigns
+            .FirstOrDefaultAsync(c =>
+                c.EmailCampaignId == campaignId);
+
+        if (campaign == null)
         {
-            TenantCode = _tenantProvider.CurrentTenant,
-            EntityType = "EmailCampaign",
-            EntityId = campaign.EmailCampaignId,
-            EntityName = campaign.CampaignName,
-            Action = "Deleted",
-            Reason = "Deleted an unsent draft email campaign.",
-            PreviousValues = System.Text.Json.JsonSerializer.Serialize(new { campaign.Status, campaign.ScheduledAt }),
-            PerformedBy = _tenantProvider.CurrentActor,
-            ActorRole = _tenantProvider.CurrentRole,
-            PerformedAt = DateTime.UtcNow,
-            SyncId = Guid.NewGuid()
-        });
-        await db.SaveChangesAsync();
-        var deleted = await db.EmailCampaigns
-            .Where(c => c.EmailCampaignId == campaignId && c.Status == "Draft")
-            .ExecuteDeleteAsync();
-        if (deleted != 1)
-        {
-            await transaction.RollbackAsync();
-            throw new InvalidOperationException("Campaign changed while deletion was being processed. Refresh and try again.");
+            return false;
         }
-        await transaction.CommitAsync();
+
+        if (campaign.Status == "Sent")
+        {
+            throw new InvalidOperationException(
+                "Cannot delete a campaign already sent.");
+        }
+
+        db.EmailCampaigns.Remove(campaign);
+
+        await db.SaveChangesAsync();
+
         return true;
     }
 
-    private string BuildUnsubscribeFooter(int customerId, string email, string publicBaseUrl)
+    private static List<int> DeserializeCustomerIds(string? json)
     {
-        var secret = _config["Security:TokenSigningKey"];
-        if (string.IsNullOrWhiteSpace(secret) || secret.Length < 32)
-            throw new InvalidOperationException("Security:TokenSigningKey must be configured before sending marketing emails.");
-        var payload = $"{_tenantProvider.CurrentTenant}|{customerId}|{email}";
-        using var hmac = new System.Security.Cryptography.HMACSHA256(System.Text.Encoding.UTF8.GetBytes(secret));
-        var token = Convert.ToBase64String(hmac.ComputeHash(System.Text.Encoding.UTF8.GetBytes(payload)));
-        var url = $"{publicBaseUrl}/public/email/unsubscribe?tenant={Uri.EscapeDataString(_tenantProvider.CurrentTenant)}&customerId={customerId}&token={Uri.EscapeDataString(token)}";
-        return $"<hr/><p style=\"font-size:12px;color:#666\">You are receiving this email because you opted in to marketing emails. <a href=\"{WebUtility.HtmlEncode(url)}\">Unsubscribe</a>.</p>";
+        try { return string.IsNullOrWhiteSpace(json) ? new List<int>() : JsonSerializer.Deserialize<List<int>>(json) ?? new List<int>(); }
+        catch (JsonException) { return new List<int>(); }
+    }
+
+    private async Task<List<(int CustomerId, string Name, string Email)>> ResolveRecipientsForCampaignAsync(
+        TenantCrmDbContext db, string? mode, string segment, List<int>? selectedIds, int? promotionId)
+    {
+        var normalizedMode = string.IsNullOrWhiteSpace(mode) ? "Segment" : mode.Trim();
+        if (normalizedMode.Equals("All", StringComparison.OrdinalIgnoreCase))
+            return await ResolveRecipientsAsync(db, "All");
+        if (normalizedMode.Equals("Segment", StringComparison.OrdinalIgnoreCase))
+            return await ResolveRecipientsAsync(db, segment);
+        if (normalizedMode.Equals("Individual", StringComparison.OrdinalIgnoreCase))
+        {
+            var ids = (selectedIds ?? new List<int>()).Distinct().ToList();
+            if (ids.Count == 0) return new();
+            var individualCustomers = await db.Customers.AsNoTracking()
+                .Where(c => ids.Contains(c.CustomerId) && !c.IsArchived && c.EmailConsent &&
+                    c.UnsubscribedAt == null && c.EmailAddress != null && c.EmailAddress != "")
+                .Select(c => new { c.CustomerId, c.FullName, c.EmailAddress })
+                .ToListAsync();
+            return individualCustomers.Select(c => (c.CustomerId, c.FullName, c.EmailAddress!)).ToList();
+        }
+        if (normalizedMode.Equals("Promotion", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!promotionId.HasValue) return new();
+            var now = DateTime.UtcNow.Date;
+            var assignedCustomers = await db.PromotionAssignments.AsNoTracking()
+                .Where(a => a.PromotionId == promotionId.Value &&
+                    a.Promotion != null && a.Promotion.IsActive && !a.Promotion.IsArchived &&
+                    a.Promotion.StartDate <= now && a.Promotion.EndDate >= now &&
+                    a.Customer != null && !a.Customer.IsArchived && a.Customer.EmailConsent &&
+                    a.Customer.UnsubscribedAt == null && a.Customer.EmailAddress != null && a.Customer.EmailAddress != "")
+                .Select(a => new { a.CustomerId, a.Customer!.FullName, a.Customer.EmailAddress })
+                .ToListAsync();
+            return assignedCustomers
+                .DistinctBy(c => c.CustomerId)
+                .Select(c => (c.CustomerId, c.FullName, c.EmailAddress!))
+                .ToList();
+        }
+        throw new ArgumentException("Unsupported recipient mode.");
     }
 
     private async Task<List<(int CustomerId, string Name, string Email)>>
@@ -564,9 +505,6 @@ public class EmailCampaignService : IEmailCampaignService
                 c.EmailAddress != null &&
                 c.EmailAddress != "")
             .ToListAsync();
-        customers = customers
-            .Where(c => MailAddress.TryCreate(c.EmailAddress, out _))
-            .ToList();
 
         if (segment.Equals(
             "All",
@@ -590,6 +528,7 @@ public class EmailCampaignService : IEmailCampaignService
                 CustomerId = g.Key,
                 Count = g.Count(),
                 Spent = g.Sum(x => x.TotalAmount),
+                RecentCount = g.Count(x => x.PurchaseDate >= DateTime.UtcNow.AddDays(-90)),
                 LastPurchase = g.Max(x => x.PurchaseDate)
             })
             .ToDictionaryAsync(x => x.CustomerId);
@@ -639,10 +578,17 @@ public class EmailCampaignService : IEmailCampaignService
                 {
                     customerSegment = "Inactive";
                 }
-                else if (purchase.Count >= 5 ||
-                         purchase.Spent >= 50m)
+                else if (daysSincePurchase > inactiveThreshold * 0.75)
+                {
+                    customerSegment = "At-Risk";
+                }
+                else if (purchase.Count >= 5 || purchase.Spent >= 50m)
                 {
                     customerSegment = "High-Value";
+                }
+                else if (purchase.RecentCount >= 2)
+                {
+                    customerSegment = "Frequent";
                 }
                 else if (purchase.Count >= 2)
                 {
@@ -650,7 +596,7 @@ public class EmailCampaignService : IEmailCampaignService
                 }
                 else
                 {
-                    customerSegment = "New";
+                    customerSegment = "Active";
                 }
             }
 
@@ -676,9 +622,9 @@ public class EmailCampaignService : IEmailCampaignService
             EmailCampaignId = campaign.EmailCampaignId,
             CampaignName = campaign.CampaignName,
             Subject = campaign.Subject,
-            BodyHtml = campaign.BodyHtml,
             TemplateKey = campaign.TemplateKey,
             TargetSegment = campaign.TargetSegment,
+            RecipientMode = campaign.RecipientMode,
             Status = campaign.Status,
             ScheduledAt = campaign.ScheduledAt,
             SentAt = campaign.SentAt,
@@ -688,6 +634,7 @@ public class EmailCampaignService : IEmailCampaignService
             OpenedCount = campaign.OpenedCount,
             ClickedCount = campaign.ClickedCount,
             BouncedCount = campaign.BouncedCount,
+            FailedCount = campaign.FailedCount,
             PromotionId = campaign.PromotionId,
             CreatedBy = campaign.CreatedBy,
             CreatedAt = campaign.CreatedAt

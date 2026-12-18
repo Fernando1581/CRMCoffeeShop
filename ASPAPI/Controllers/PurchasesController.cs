@@ -10,8 +10,14 @@ namespace CRMCoffeeShop.api.Controllers;
 public class PurchasesController(IPurchaseService service) : ControllerBase
 {
     [HttpGet("manager/purchases")]
-    public async Task<IActionResult> GetAll([FromQuery] bool archived = false) =>
-        Ok(await service.GetAllAsync(archived));
+    public async Task<IActionResult> GetAll(
+        [FromQuery] bool archived = false,
+        [FromQuery] DateTime? fromDate = null,
+        [FromQuery] DateTime? toDate = null)
+    {
+        try { return Ok(await service.GetAllAsync(archived, fromDate, toDate)); }
+        catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+    }
 
     [HttpGet("manager/purchases/{id:int}")]
     public async Task<IActionResult> GetById(int id) =>

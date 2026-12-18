@@ -28,6 +28,17 @@ namespace CRMCoffeeShop.api.Controllers
             return Ok(await _biService.GetComprehensiveDashboardAsync(fromDate, toDate, inactiveDays));
         }
 
+        [HttpGet("manager/bi/analysis")]
+        public async Task<IActionResult> AnalyzeKpi(
+            [FromQuery] string metric,
+            [FromQuery] DateTime? fromDate = null,
+            [FromQuery] DateTime? toDate = null)
+        {
+            try { return Ok(await _biService.AnalyzeKpiAsync(metric, fromDate, toDate)); }
+            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        }
+
         [HttpPut("manager/bi/actions/{actionKey}/status")]
         public async Task<IActionResult> UpdateActionStatus(string actionKey, [FromBody] UpdateBiActionStatusRequest request)
         {

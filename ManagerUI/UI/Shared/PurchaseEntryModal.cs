@@ -11,6 +11,11 @@ namespace ManagerUI.UI.Shared
 {
     public static class PurchaseEntryModal
     {
+        private sealed record PromotionOption(int Id, string Name, decimal DiscountPercent)
+        {
+            public override string ToString() => $"{Name} ({DiscountPercent:N0}% off)";
+        }
+
         private class CartEntry
         {
             public int ProductId { get; set; }
@@ -31,8 +36,7 @@ namespace ManagerUI.UI.Shared
             var customers = await apiService.GetCustomersAsync();
             var allProducts = await apiService.GetProductsAsync();
             var activeProducts = allProducts.Where(p => p.IsActive).ToList();
-            var promotions = await apiService.GetSegmentPromotionsAsync();
-            var usablePromotions = promotions.Where(p => p.IsActive && p.ComputedStatus == "Active" && p.DiscountPercent > 0).ToList();
+            var promotionRows = await apiService.GetSegmentPromotionsAsync();
 
             if (customers.Count == 0 || activeProducts.Count == 0)
             {
@@ -69,7 +73,7 @@ namespace ManagerUI.UI.Shared
                 }
             }
 
-            using var modal = DialogHelper.CreateStandardModal(isEdit ? "Edit Purchase" : "Record New Purchase", 520, 630);
+            using var modal = DialogHelper.CreateStandardModal(isEdit ? "Edit Purchase" : "Record New Purchase", 520, 560);
 
             var lblCustomer = new Label { Text = "Customer:", Location = new Point(20, 58), AutoSize = true };
             var cmbCustomer = new ComboBox
@@ -97,17 +101,15 @@ namespace ManagerUI.UI.Shared
                 Text = existing?.PaymentNotes ?? string.Empty
             };
 
-            var lblPromotion = new Label { Text = "Apply Promotion (Optional):", Location = new Point(20, 172), AutoSize = true };
-            var cmbPromotion = new ComboBox { Location = new Point(20, 194), Width = 480, DropDownStyle = ComboBoxStyle.DropDownList, DisplayMember = "PromoName", FormattingEnabled = true };
-            cmbPromotion.Items.Add("No promotion");
-            foreach (var promotion in usablePromotions) cmbPromotion.Items.Add(promotion);
+            var lblPromotion = new Label { Text = "Assigned Promotion (optional):", Location = new Point(20, 166), AutoSize = true };
+            var cmbPromotion = new ComboBox { Location = new Point(20, 187), Width = 480, DropDownStyle = ComboBoxStyle.DropDownList, Enabled = !isEdit };
+            cmbPromotion.Items.Add("(No promotion)");
             cmbPromotion.SelectedIndex = 0;
-            cmbPromotion.Format += (_, e) => { if (e.ListItem is SegmentPromotionDto promotion) e.Value = $"{promotion.PromoName} ({promotion.DiscountPercent:N0}% off)"; };
 
-            var lblProduct = new Label { Text = "Product:", Location = new Point(20, 232), AutoSize = true };
+            var lblProduct = new Label { Text = "Product:", Location = new Point(20, 202), AutoSize = true };
             var cmbProduct = new ComboBox
             {
-                Location = new Point(20, 254),
+                Location = new Point(20, 224),
                 Width = 285,
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 FormattingEnabled = true
@@ -118,10 +120,10 @@ namespace ManagerUI.UI.Shared
                     e.Value = $"{p.ProductName} ({p.UnitPrice:C2})";
             };
 
-            var lblQty = new Label { Text = "Qty:", Location = new Point(315, 232), AutoSize = true };
+            var lblQty = new Label { Text = "Qty:", Location = new Point(315, 202), AutoSize = true };
             var numQty = new NumericUpDown
             {
-                Location = new Point(315, 254),
+                Location = new Point(315, 224),
                 Width = 65,
                 Minimum = 1,
                 Maximum = 500,
@@ -129,12 +131,12 @@ namespace ManagerUI.UI.Shared
             };
 
             var btnAdd = DialogHelper.CreatePrimaryButton("➕ Add", 110, 30);
-            btnAdd.Location = new Point(390, 252);
+            btnAdd.Location = new Point(390, 222);
 
             var gridCart = new DataGridView
             {
-                Location = new Point(20, 294),
-                Size = new Size(480, 150),
+                Location = new Point(20, 264),
+                Size = new Size(480, 145),
                 BackgroundColor = Color.White,
                 BorderStyle = BorderStyle.FixedSingle,
                 ReadOnly = true,
@@ -155,7 +157,7 @@ namespace ManagerUI.UI.Shared
             var btnRemove = new Button
             {
                 Text = "🗑 Remove Selected",
-                Location = new Point(20, 452),
+                Location = new Point(20, 448),
                 Size = new Size(155, 32),
                 BackColor = Color.White,
                 ForeColor = DialogHelper.DangerColor,
@@ -167,7 +169,7 @@ namespace ManagerUI.UI.Shared
 
             var lblTotal = new Label
             {
-                Location = new Point(250, 456),
+                Location = new Point(250, 452),
                 Size = new Size(250, 26),
                 TextAlign = ContentAlignment.MiddleRight,
                 Font = new Font("Segoe UI", 11f, FontStyle.Bold),
@@ -176,13 +178,14 @@ namespace ManagerUI.UI.Shared
             };
 
             var btnComplete = DialogHelper.CreatePrimaryButton(isEdit ? "Save Purchase Changes" : "Complete Purchase & Record Payment", 480, 42);
-            btnComplete.Location = new Point(20, 500);
+            btnComplete.Location = new Point(20, 490);
 
             modal.Controls.AddRange(new Control[]
             {
                 lblCustomer, cmbCustomer,
                 lblPayment, cmbPayment, lblNotes, txtNotes,
-                lblPromotion, cmbPromotion, lblProduct, cmbProduct, lblQty, numQty, btnAdd,
+                lblPromotion, cmbPromotion,
+                lblProduct, cmbProduct, lblQty, numQty, btnAdd,
                 gridCart, btnRemove, lblTotal, btnComplete
             });
 
@@ -194,6 +197,29 @@ namespace ManagerUI.UI.Shared
                 int idx = existing != null ? customers.FindIndex(c => c.CustomerId == existing.CustomerId) : 0;
                 cmbCustomer.SelectedIndex = idx >= 0 && idx < cmbCustomer.Items.Count ? idx : 0;
             }
+
+            void RefreshAssignedPromotions()
+            {
+                var selected = cmbCustomer.SelectedItem as Customer;
+                var current = cmbPromotion.SelectedItem as PromotionOption;
+                cmbPromotion.Items.Clear();
+                cmbPromotion.Items.Add("(No promotion)");
+                if (selected != null && !isEdit)
+                {
+                    foreach (var promo in promotionRows.Where(p => p.IsActive && p.ComputedStatus == "Active"))
+                    {
+                        var assignment = promo.Participants.FirstOrDefault(a => a.CustomerId == selected.CustomerId && !a.HasPurchasedAfter);
+                        if (assignment != null)
+                            cmbPromotion.Items.Add(new PromotionOption(promo.PromotionId, promo.PromoName, promo.DiscountPercent));
+                    }
+                }
+                cmbPromotion.SelectedIndex = 0;
+                if (current != null)
+                    for (int i = 1; i < cmbPromotion.Items.Count; i++)
+                        if (cmbPromotion.Items[i] is PromotionOption option && option.Id == current.Id) cmbPromotion.SelectedIndex = i;
+            }
+            cmbCustomer.SelectedIndexChanged += (_, _) => RefreshAssignedPromotions();
+            RefreshAssignedPromotions();
 
             if (cmbPayment.Items.Count > 0)
             {
@@ -211,10 +237,10 @@ namespace ManagerUI.UI.Shared
             {
                 gridCart.DataSource = null;
                 gridCart.DataSource = cart.ToList();
-                decimal subtotal = cart.Sum(x => x.SubTotal);
-                var selectedPromotion = cmbPromotion.SelectedItem as SegmentPromotionDto;
-                decimal discount = selectedPromotion == null ? 0m : Math.Round(subtotal * selectedPromotion.DiscountPercent / 100m, 2);
-                lblTotal.Text = discount > 0 ? $"Subtotal: {subtotal:C2} | Discount: -{discount:C2} | Total: {subtotal - discount:C2}" : $"Total: {subtotal:C2}";
+                decimal total = cart.Sum(x => x.SubTotal);
+                var selectedPromotion = cmbPromotion.SelectedItem as PromotionOption;
+                decimal discount = selectedPromotion == null ? 0m : Math.Round(total * selectedPromotion.DiscountPercent / 100m, 2, MidpointRounding.AwayFromZero);
+                lblTotal.Text = $"Total: {Math.Max(0m, total - discount):C2}" + (discount > 0 ? $"  (Discount: {discount:C2})" : string.Empty);
             }
 
             cmbPromotion.SelectedIndexChanged += (_, _) => RefreshCartGrid();
@@ -269,9 +295,9 @@ namespace ManagerUI.UI.Shared
                 var payload = new
                 {
                     CustomerId = selectedCust.CustomerId,
+                    PromotionId = isEdit ? existing!.PromotionId : (cmbPromotion.SelectedItem as PromotionOption)?.Id,
                     PaymentMethod = paymentMethod,
                     PaymentNotes = string.IsNullOrWhiteSpace(txtNotes.Text) ? null : txtNotes.Text.Trim(),
-                    PromotionId = (cmbPromotion.SelectedItem as SegmentPromotionDto)?.PromotionId,
                     PurchaseItems = cart.Select(c => new
                     {
                         c.ProductId,
@@ -290,7 +316,7 @@ namespace ManagerUI.UI.Shared
                     saved = true;
                     DialogHelper.ShowSuccess(isEdit
                         ? "Purchase and linked payment record successfully updated."
-                        : $"Purchase & {paymentMethod} payment recorded for {selectedCust.FullName}. Final total: {lblTotal.Text}.");
+                        : $"Purchase & {paymentMethod} payment recorded for {selectedCust.FullName} ({cart.Sum(c => c.SubTotal):C2}).");
                     modal.DialogResult = DialogResult.OK;
                 }
                 else
@@ -301,11 +327,6 @@ namespace ManagerUI.UI.Shared
                 }
             };
 
-            if (existing?.PromotionId is int existingPromoId)
-            {
-                int existingIndex = usablePromotions.FindIndex(x => x.PromotionId == existingPromoId);
-                if (existingIndex >= 0) cmbPromotion.SelectedItem = usablePromotions[existingIndex];
-            }
             RefreshCartGrid();
             DialogHelper.FitModalHeightToContent(modal);
             modal.ShowDialog();

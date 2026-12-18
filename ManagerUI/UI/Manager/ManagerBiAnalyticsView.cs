@@ -60,19 +60,22 @@ public sealed class ManagerBiAnalyticsViewControl : UserControl
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Padding = new Padding(6), BackColor = Color.White };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         for (int i = 0; i < 3; i++) layout.RowStyles.Add(new RowStyle(SizeType.Percent, 33.333f));
-        layout.Controls.Add(ChartCard("Customer growth over time", _growthChart), 0, 0);
-        layout.Controls.Add(ChartCard("Customer segmentation", _segmentChart), 1, 0);
-        layout.Controls.Add(ChartCard("Purchase frequency distribution", _frequencyChart), 0, 1);
-        layout.Controls.Add(ChartCard("Most preferred products", _productsChart), 1, 1);
-        layout.Controls.Add(ChartCard("Retention vs. customer loss", _retentionChart), 0, 2);
-        layout.Controls.Add(ChartCard("Customer support analysis", _supportChart), 1, 2);
+        layout.Controls.Add(ChartCard("Customer growth over time", _growthChart, "NewCustomers"), 0, 0);
+        layout.Controls.Add(ChartCard("Customer segmentation", _segmentChart, "InactiveCustomers"), 1, 0);
+        layout.Controls.Add(ChartCard("Purchase frequency distribution", _frequencyChart, "AveragePurchaseFrequency"), 0, 1);
+        layout.Controls.Add(ChartCard("Most preferred products", _productsChart, "ProductRevenue"), 1, 1);
+        layout.Controls.Add(ChartCard("Retention vs. customer loss", _retentionChart, "CustomerRetentionRate"), 0, 2);
+        layout.Controls.Add(ChartCard("Customer support analysis", _supportChart, "SupportTickets"), 1, 2);
         return layout;
     }
 
-    private static Control ChartCard(string title, Control chart)
+    private Control ChartCard(string title, Control chart, string metric)
     {
-        var card = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(8), Margin = new Padding(5), BorderStyle = BorderStyle.FixedSingle };
-        card.Controls.Add(chart); card.Controls.Add(new Label { Text = title, Dock = DockStyle.Top, Height = 24, Font = new Font("Segoe UI", 9, FontStyle.Bold), ForeColor = Color.FromArgb(75, 48, 30) });
+        var card = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(8), Margin = new Padding(5), BorderStyle = BorderStyle.FixedSingle, Cursor = Cursors.Hand };
+        var heading = new Label { Text = title + "  •  Click for analysis", Dock = DockStyle.Top, Height = 24, Font = new Font("Segoe UI", 9, FontStyle.Bold), ForeColor = Color.FromArgb(75, 48, 30), Cursor = Cursors.Hand };
+        EventHandler click = async (_, _) => await AnalyzeMetricAsync(metric);
+        card.Click += click; chart.Click += click; heading.Click += click;
+        card.Controls.Add(chart); card.Controls.Add(heading);
         return card;
     }
 
@@ -105,24 +108,6 @@ public sealed class ManagerBiAnalyticsViewControl : UserControl
         DefaultCellStyle = new DataGridViewCellStyle { Font = new Font("Segoe UI", 9), SelectionBackColor = Color.FromArgb(245, 220, 185), SelectionForeColor = Color.Black }
     };
 
-    public void SelectAnalysisTab(int index)
-    {
-        if (_tabs.TabPages.Count == 0) return;
-        _tabs.SelectedIndex = Math.Max(0, Math.Min(index, _tabs.TabPages.Count - 1));
-    }
-
-    public void ApplyCustomerFilter(string filter)
-    {
-        if (_data == null) return;
-        var rows = _data.AllCustomerDetails.AsEnumerable();
-        if (filter.Equals("vip", StringComparison.OrdinalIgnoreCase))
-            rows = rows.Where(x => x.Segment.Equals("VIP", StringComparison.OrdinalIgnoreCase) || x.Segment.Equals("High-Value", StringComparison.OrdinalIgnoreCase));
-        else if (filter.Equals("inactive", StringComparison.OrdinalIgnoreCase))
-            rows = rows.Where(x => x.DaysSinceLastPurchase >= _data.InactivityThresholdDays);
-        _customers.DataSource = rows.Select(x => new { x.CustomerId, Customer = x.CustomerName, x.EmailAddress, x.Segment, Purchases = x.PurchaseCount, TotalSpent = x.TotalSpent, LastPurchase = x.LastPurchaseDate, DaysInactive = x.DaysSinceLastPurchase }).ToList();
-        _tabs.SelectedIndex = 2;
-    }
-
     public async Task ReloadAsync()
     {
         if (_from.Value.Date > _to.Value.Date) { MessageBox.Show("The From date must be on or before the To date.", "Invalid date range", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
@@ -143,22 +128,116 @@ public sealed class ManagerBiAnalyticsViewControl : UserControl
     private void RenderKpis()
     {
         _kpis.Controls.Clear(); if (_data == null) return;
-        AddKpi("TOTAL CUSTOMERS", _data.TotalCustomers.ToString("N0"), "All active customer records", _previousData?.TotalCustomers, _data.TotalCustomers);
-        AddKpi("NEW CUSTOMERS", _data.NewCustomers.ToString("N0"), "New in selected period", _previousData?.NewCustomers, _data.NewCustomers);
-        AddKpi("REPEAT CUSTOMERS", _data.RepeatCustomers.ToString("N0"), "Customers with repeat purchases", _previousData?.RepeatCustomers, _data.RepeatCustomers);
-        AddKpi("RETENTION RATE", $"{_data.CustomerRetentionRate:N1}%", "Retained customer share", _previousData?.CustomerRetentionRate, _data.CustomerRetentionRate, "pp");
-        AddKpi("INACTIVE CUSTOMERS", _data.InactiveCustomers.ToString("N0"), $"No recent purchase: {_data.InactivityThresholdDays}+ days", _previousData?.InactiveCustomers, _data.InactiveCustomers);
-        AddKpi("AVG. PURCHASE FREQUENCY", _data.AveragePurchaseFrequency.ToString("N2"), "Purchases per customer", _previousData?.AveragePurchaseFrequency, _data.AveragePurchaseFrequency);
+        AddKpi("TOTAL CUSTOMERS", _data.TotalCustomers.ToString("N0"), "All active customer records", _previousData?.TotalCustomers, _data.TotalCustomers, "TotalCustomers");
+        AddKpi("NEW CUSTOMERS", _data.NewCustomers.ToString("N0"), "New in selected period", _previousData?.NewCustomers, _data.NewCustomers, "NewCustomers");
+        AddKpi("REPEAT CUSTOMERS", _data.RepeatCustomers.ToString("N0"), "Customers with repeat purchases", _previousData?.RepeatCustomers, _data.RepeatCustomers, "RepeatCustomers");
+        AddKpi("RETENTION RATE", $"{_data.CustomerRetentionRate:N1}%", "Retained customer share", _previousData?.CustomerRetentionRate, _data.CustomerRetentionRate, "CustomerRetentionRate", "pp");
+        AddKpi("INACTIVE CUSTOMERS", _data.InactiveCustomers.ToString("N0"), $"No recent purchase: {_data.InactivityThresholdDays}+ days", _previousData?.InactiveCustomers, _data.InactiveCustomers, "InactiveCustomers");
+        AddKpi("AVG. PURCHASE FREQUENCY", _data.AveragePurchaseFrequency.ToString("N2"), "Purchases per customer", _previousData?.AveragePurchaseFrequency, _data.AveragePurchaseFrequency, "AveragePurchaseFrequency");
     }
 
-    private void AddKpi(string heading, string value, string note, decimal? previous, decimal current, string unit = "")
+    private void AddKpi(string heading, string value, string note, decimal? previous, decimal current, string metric, string unit = "")
     {
         var comparison = previous.HasValue ? $"Previous period: {(current - previous.Value >= 0 ? "+" : "")}{(current - previous.Value):N1}{unit}" : "Previous-period comparison unavailable";
         var card = new Panel { Width = 190, Height = 88, BackColor = Color.White, Margin = new Padding(5), Padding = new Padding(10), BorderStyle = BorderStyle.FixedSingle };
         card.Controls.Add(new Label { Text = heading, AutoSize = true, ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8, FontStyle.Bold), Location = new Point(9, 7) });
         card.Controls.Add(new Label { Text = value, AutoSize = true, ForeColor = Color.FromArgb(90, 55, 30), Font = new Font("Segoe UI", 19, FontStyle.Bold), Location = new Point(9, 25) });
         card.Controls.Add(new Label { Text = note + "  •  " + comparison, AutoSize = false, Width = 170, Height = 30, ForeColor = Color.Gray, Font = new Font("Segoe UI", 7f), Location = new Point(9, 60) });
+        card.Cursor = Cursors.Hand;
+        EventHandler click = async (_, _) => await AnalyzeMetricAsync(metric);
+        card.Click += click;
+        foreach (Control child in card.Controls) child.Click += click;
         _kpis.Controls.Add(card);
+    }
+
+    private async Task AnalyzeMetricAsync(string metric)
+    {
+        try
+        {
+            var result = await _api.AnalyzeBiKpiAsync(metric, _from.Value.Date, _to.Value.Date);
+            var percent = result.ChangePercent.HasValue ? $"{result.ChangePercent:+0.##;-0.##;0}%" : "N/A (previous period was zero)";
+            var message = $"{result.MetricName}\n\n" +
+                $"Current period ({result.FromDate:d} – {result.ToDate:d}): {result.CurrentValue:N2}\n" +
+                $"Previous period ({result.PreviousFromDate:d} – {result.PreviousToDate:d}): {result.PreviousValue:N2}\n" +
+                $"Change: {result.ChangeValue:+0.##;-0.##;0} ({percent})\n\n" +
+                $"Interpretation\n{result.Interpretation}\n\n" +
+                $"Business observation\n{result.BusinessObservation}\n\n" +
+                $"Recommended action\n{result.RecommendedAction}\n\nRelated module: {result.RelatedModule}";
+            if (MessageBox.Show(message + "\\n\\nCreate a promotion based on this analysis?", "Business Intelligence Analysis", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                await CreatePromotionFromAnalysisAsync(result);
+        }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "BI analysis", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+    }
+
+    private async Task CreatePromotionFromAnalysisAsync(BiKpiAnalysisClientDto analysis)
+    {
+        var segment = analysis.MetricKey.ToLowerInvariant() switch
+        {
+            "inactivecustomers" => "Inactive",
+            "customerretentionrate" or "retentionrate" or "repeatcustomers" or "averagepurchasefrequency" => "At-Risk",
+            "newcustomers" => "New",
+            _ => "Active"
+        };
+        using var form = new Form
+        {
+            Text = "Create Promotion from BI Analysis",
+            Width = 560,
+            Height = 560,
+            StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false
+        };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 8, AutoScroll = true };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var name = new TextBox { Text = $"{analysis.MetricName} Improvement Offer", Dock = DockStyle.Fill };
+        var objective = new TextBox { Text = analysis.RecommendedAction, Multiline = true, Height = 65, Dock = DockStyle.Fill };
+        var reason = new TextBox { Text = analysis.BusinessObservation, Multiline = true, Height = 65, Dock = DockStyle.Fill };
+        var offer = new TextBox { Text = "10% OFF", Dock = DockStyle.Fill };
+        var percent = new NumericUpDown { Minimum = 0, Maximum = 100, Value = 10, Dock = DockStyle.Left };
+        var target = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Left, Width = 180 };
+        target.Items.AddRange(new object[] { "All", "New", "Active", "Frequent", "High-Value", "At-Risk", "Inactive", "Reactivated", "Never Purchased" });
+        target.SelectedItem = segment;
+        if (target.SelectedIndex < 0) target.SelectedIndex = 0;
+        var start = new DateTimePicker { Format = DateTimePickerFormat.Short, Value = DateTime.Today, Dock = DockStyle.Left };
+        var end = new DateTimePicker { Format = DateTimePickerFormat.Short, Value = DateTime.Today.AddDays(30), Dock = DockStyle.Left };
+        void Add(string label, Control control) { var row = layout.RowCount - 8 + layout.Controls.Count / 2; layout.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, row); layout.Controls.Add(control, 1, row); }
+        Add("Promotion name", name); Add("Objective / action", objective); Add("Business reason", reason); Add("Offer display", offer); Add("Discount percent", percent); Add("Target audience", target); Add("Start date", start); Add("End date", end);
+        var save = new Button { Text = "Save Promotion", Dock = DockStyle.Bottom, Height = 38 };
+        save.Click += async (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(name.Text) || string.IsNullOrWhiteSpace(reason.Text) || string.IsNullOrWhiteSpace(objective.Text))
+            { MessageBox.Show("Promotion name, objective, and reason are required."); return; }
+            if (end.Value.Date < start.Value.Date) { MessageBox.Show("End date cannot be earlier than start date."); return; }
+            try
+            {
+                await _api.CreateSegmentPromotionAsync(new SegmentPromotionRequestDto
+                {
+                    PromoName = name.Text.Trim(),
+                    Description = $"Created from BI analysis for {analysis.MetricName}.",
+                    ReasonForCreation = reason.Text.Trim(),
+                    SupportingEvidence = $"Current: {analysis.CurrentValue:N2}; Previous: {analysis.PreviousValue:N2}; Change: {analysis.ChangeValue:N2}.",
+                    StrategicObjective = objective.Text.Trim(),
+                    SourceKpi = analysis.MetricKey,
+                    BiAnalysisDate = DateTime.UtcNow,
+                    BiFromDate = analysis.FromDate,
+                    BiToDate = analysis.ToDate,
+                    DiscountDisplay = offer.Text.Trim(),
+                    DiscountPercent = percent.Value,
+                    TargetSegment = target.SelectedItem?.ToString() ?? "All",
+                    StartDate = start.Value.Date,
+                    EndDate = end.Value.Date,
+                    IsActive = false
+                });
+                MessageBox.Show("Promotion saved as inactive draft. Review and activate it in the Promotion module before distribution.", "Promotion saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                form.DialogResult = DialogResult.OK;
+                form.Close();
+            }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "Save promotion", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        };
+        form.Controls.Add(layout); form.Controls.Add(save);
+        form.ShowDialog(this);
     }
 
     private void RenderCharts()
@@ -180,7 +259,7 @@ public sealed class ManagerBiAnalyticsViewControl : UserControl
     private void RenderCustomers()
     {
         if (_data == null) return;
-        _customers.DataSource = _data.AllCustomerDetails.Select(x => new { x.CustomerId, Customer = x.CustomerName, x.EmailAddress, x.Segment, Purchases = x.PurchaseCount, TotalSpent = x.TotalSpent, LastPurchase = x.LastPurchaseDate, DaysInactive = x.DaysSinceLastPurchase }).ToList();
+        _customers.DataSource = _data.AllCustomerDetails.Select(x => new { x.CustomerId, Customer = x.CustomerName, x.EmailAddress, x.Segment, Purchases = x.PurchaseCount, TotalSpent = x.TotalSpent, x.LoyaltyPoints, LastPurchase = x.LastPurchaseDate, DaysInactive = x.DaysSinceLastPurchase }).ToList();
     }
     private void RenderProducts()
     {
@@ -213,57 +292,8 @@ public sealed class ManagerBiAnalyticsViewControl : UserControl
         _actions.CellValueChanged += ActionsCellValueChanged;
         _actions.CurrentCellDirtyStateChanged -= ActionsDirty;
         _actions.CurrentCellDirtyStateChanged += ActionsDirty;
-        _actions.CellClick -= ActionsCellClick;
-        _actions.CellClick += ActionsCellClick;
         if (_actions.Columns.Contains("ActionKey")) _actions.Columns["ActionKey"].Visible = false;
-        if (_actions.Columns.Contains("Title"))
-        {
-            _actions.Columns["Title"].HeaderText = "Recommended action (click to read)";
-            _actions.Columns["Title"].DefaultCellStyle.ForeColor = Color.FromArgb(160, 91, 24);
-            _actions.Columns["Title"].DefaultCellStyle.Font = new Font("Segoe UI", 9, FontStyle.Bold);
-        }
     }
-    private void ActionsCellClick(object? sender, DataGridViewCellEventArgs e)
-    {
-        if (e.RowIndex < 0 || e.ColumnIndex < 0 || _actions.Columns[e.ColumnIndex].Name == "ActionStatus") return;
-        if (_actions.Rows[e.RowIndex].DataBoundItem is not BiActionGridRow action) return;
-        ShowActionDetails(action);
-    }
-
-    private static void ShowActionDetails(BiActionGridRow action)
-    {
-        using var dialog = new Form
-        {
-            Text = "Recommended Action Details",
-            StartPosition = FormStartPosition.CenterParent,
-            Size = new Size(680, 620),
-            MinimumSize = new Size(560, 480),
-            BackColor = Color.FromArgb(248, 246, 242),
-            Font = new Font("Segoe UI", 9)
-        };
-        var header = new Panel { Dock = DockStyle.Top, Height = 76, Padding = new Padding(20, 12, 20, 8), BackColor = Color.White };
-        header.Controls.Add(new Label { Text = action.Title, Dock = DockStyle.Top, Height = 34, Font = new Font("Segoe UI", 15, FontStyle.Bold), ForeColor = Color.FromArgb(75, 48, 30), AutoEllipsis = true });
-        header.Controls.Add(new Label { Text = "Current status: " + action.Status, Dock = DockStyle.Bottom, Height = 22, ForeColor = Color.FromArgb(145, 94, 35), Font = new Font("Segoe UI", 9, FontStyle.Bold) });
-        var body = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(20), BackColor = Color.FromArgb(248, 246, 242) };
-        AddDetailSection(body, "BI FINDING", action.Finding);
-        AddDetailSection(body, "SUPPORTING EVIDENCE", action.Evidence);
-        AddDetailSection(body, "RECOMMENDED ACTION", action.Recommendation);
-        AddDetailSection(body, "EXPECTED OUTCOME", action.ExpectedOutcome);
-        var footer = new Panel { Dock = DockStyle.Bottom, Height = 54, Padding = new Padding(12) };
-        var close = new Button { Text = "Close", Width = 100, Height = 32, Dock = DockStyle.Right, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(111, 72, 42), ForeColor = Color.White };
-        close.FlatAppearance.BorderSize = 0; close.Click += (_, _) => dialog.Close(); footer.Controls.Add(close);
-        dialog.Controls.Add(body); dialog.Controls.Add(footer); dialog.Controls.Add(header);
-        dialog.ShowDialog();
-    }
-
-    private static void AddDetailSection(FlowLayoutPanel host, string heading, string? value)
-    {
-        var section = new Panel { Width = 590, Height = 104, Margin = new Padding(0, 0, 0, 12), BackColor = Color.White, Padding = new Padding(14), BorderStyle = BorderStyle.FixedSingle };
-        section.Controls.Add(new Label { Text = heading, Dock = DockStyle.Top, Height = 22, Font = new Font("Segoe UI", 8, FontStyle.Bold), ForeColor = Color.FromArgb(145, 94, 35) });
-        section.Controls.Add(new Label { Text = string.IsNullOrWhiteSpace(value) ? "No details provided." : value, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 9), ForeColor = Color.FromArgb(65, 52, 42), AutoSize = false });
-        host.Controls.Add(section);
-    }
-
     private void ActionsDirty(object? sender, EventArgs e) { if (_actions.IsCurrentCellDirty) _actions.CommitEdit(DataGridViewDataErrorContexts.Commit); }
     private async void ActionsCellValueChanged(object? sender, DataGridViewCellEventArgs e)
     {
